@@ -258,6 +258,9 @@ class Api:
     def delete(self, path, **kw):
         return self._do("DELETE", path, **kw)
 
+    def patch(self, path, body=None, **kw):
+        return self._do("PATCH", path, body=body, **kw)
+
     def options(self, path, **kw):
         return self._do("OPTIONS", path, **kw)
 

@@ -12,6 +12,16 @@ PAGES = ["notification_settings.html", "tprm.html", "questionnaire_automation.ht
          "trust_center.html", "custom_frameworks.html", "calculators.html", "ai_agent.html", "niagaros-dashboard.html", "soc2.html"]
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _test_user_has_a_name(api):
+    """Everyone must have a first and last name; a person without one is sent to the start page to add it. The test
+    user gets a name once (its own profile only), so the pages themselves can be checked."""
+    s, b, _ = api.get("profile")
+    if s == 200 and b.get("name_required"):
+        s, b, _ = api.patch("profile", {"first_name": "E2E", "last_name": "Test User A"}, headers={"Content-Type": "application/json"})
+        assert s == 200, b
+
+
 @pytest.mark.parametrize("name", PAGES)
 def test_page_works_with_a_real_session_against_the_enforcing_api(browser, name):
     ctx = browser.new_context()

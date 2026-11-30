@@ -15,6 +15,9 @@ JSON = {"Content-Type": "application/json"}
 
 
 def _post(client, body, expect=200):
+    if body.get("action") == "invite_member" and "first_name" not in body:
+        # First and last name are required for every invite; tests that check that rule pass their own names.
+        body = {**body, "first_name": "E2E", "last_name": "Invitee"}
     s, b, _ = client.post("enterprise", body, headers=JSON)
     assert s == expect, (body.get("action"), s, b)
     return b
@@ -153,3 +156,43 @@ def test_deleting_the_organization_ends_all_org_based_access(api, api_d, cleanup
 def test_enterprise_endpoint_requires_a_session(anon):
     assert anon.get("enterprise")[0] == 401
     assert anon.post("enterprise", {"action": "create_organization", "name": "x"}, headers=JSON)[0] == 401
+
+
+@pytest.mark.flow("E2E-PEOPLE-001")
+def test_an_invite_needs_a_first_and_last_name(api, org):
+    o = org["id"]
+    _post(api, {"action": "invite_member", "organization_id": o, "email": USER_D, "role": "viewer", "business_unit_id": org["alpha"],
+                "first_name": "", "last_name": "Invitee"}, expect=400)
+    _post(api, {"action": "invite_member", "organization_id": o, "email": USER_D, "role": "viewer", "business_unit_id": org["alpha"],
+                "first_name": "E2E", "last_name": "<b>x</b>"}, expect=400)
+    m = _post(api, {"action": "invite_member", "organization_id": o, "email": USER_D, "role": "viewer", "business_unit_id": org["alpha"],
+                    "first_name": "Dana", "last_name": "Viewer"})
+    s, b, _ = api.get("enterprise")
+    me = next(x for x in next(g for g in b["organizations"] if g["id"] == o)["members"] if x["id"] == m["id"])
+    assert (me["first_name"], me["last_name"]) == ("Dana", "Viewer")
+
+
+@pytest.mark.flow("E2E-PERM-003")
+def test_security_paths_follow_the_member_role(api, api_d, org):
+    """A viewer of account A keeps read access but not the security paths; the Security role gets them."""
+    o = org["id"]
+
+    def paths_allowed():
+        s, b, _ = api_d.get("security-agents", params={"view": "access", "cloud_account_id": ACCOUNT_ID})
+        assert s == 200, b
+        return b["security_paths"]
+
+    m = _post(api, {"action": "invite_member", "organization_id": o, "email": USER_D, "role": "viewer", "business_unit_id": org["alpha"]})
+    assert ACCOUNT_ID in _visible_accounts(api_d)
+    assert paths_allowed() is False
+    s, b, _ = api_d.get("security-agents", params={"view": "attack_paths", "cloud_account_id": ACCOUNT_ID})
+    assert s == 403 and b.get("code") == "security_role_required"
+    s, b, _ = api_d.get("ciem", params={"view": "paths", "cloud_account_id": ACCOUNT_ID})
+    assert s == 403 and b.get("code") == "security_role_required"
+    _post(api, {"action": "update_member", "member_id": m["id"], "role": "security"})
+    assert paths_allowed() is True
+    s, b, _ = api_d.get("ciem", params={"view": "paths", "cloud_account_id": ACCOUNT_ID})
+    assert s == 200
+    # The owner of the account always sees them; someone outside the organization learns nothing.
+    s, b, _ = api.get("security-agents", params={"view": "access", "cloud_account_id": ACCOUNT_ID})
+    assert s == 200 and b["security_paths"] is True
