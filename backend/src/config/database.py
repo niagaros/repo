@@ -369,21 +369,48 @@ class Database:
     def get_organization_members(self, organization_id: str) -> list:
         with self.conn.cursor() as cur:
             cur.execute("""
-                SELECT id, email, full_name, role, status, created_at
-                FROM users
-                WHERE organization_id = %s
-                ORDER BY created_at
+                SELECT u.id, u.email, u.full_name, u.role, u.status, u.created_at, p.first_name, p.last_name
+                FROM users u
+                LEFT JOIN user_profiles p ON lower(p.email) = lower(u.email)
+                WHERE u.organization_id = %s
+                ORDER BY u.created_at
             """, (organization_id,))
             rows = cur.fetchall()
         return [
             {
                 "id": str(r[0]), "email": r[1], "full_name": r[2],
                 "role": r[3], "status": r[4], "created_at": str(r[5]),
+                "first_name": r[6], "last_name": r[7],
             }
             for r in rows
         ]
 
-    def create_team_invite(self, organization_id: str, email: str, role: str, invited_by: str) -> str:
+    def get_user_names(self, email: str) -> dict:
+        """First and last name from the person's profile ({} values are None when not filled in yet)."""
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT first_name, last_name FROM user_profiles WHERE lower(email) = lower(%s)", (email,))
+            row = cur.fetchone()
+        return {"first_name": row[0] if row else None, "last_name": row[1] if row else None}
+
+    def set_user_names(self, email: str, first_name: str, last_name: str, only_if_missing: bool = False) -> None:
+        """Store first + last name on the profile and keep the existing full_name columns in step ("first last")."""
+        full = f"{first_name} {last_name}"
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT id, first_name, last_name FROM user_profiles WHERE lower(email) = lower(%s)", (email,))
+            row = cur.fetchone()
+            if row and only_if_missing and row[1] and row[2]:
+                return
+            if row:
+                cur.execute("""UPDATE user_profiles SET first_name = %s, last_name = %s, full_name = %s, updated_at = NOW()
+                               WHERE id = %s""", (first_name, last_name, full, row[0]))
+            else:
+                cur.execute("""INSERT INTO user_profiles (email, first_name, last_name, full_name) VALUES (%s, %s, %s, %s)""",
+                            (email, first_name, last_name, full))
+            cur.execute("UPDATE users SET full_name = %s WHERE lower(email) = lower(%s)", (full, email))
+        self.conn.commit()
+
+    def create_team_invite(self, organization_id: str, email: str, role: str, invited_by: str,
+                           first_name: str | None = None, last_name: str | None = None) -> str:
         """
         Raises psycopg2.errors.UniqueViolation (caller's responsibility to
         catch) if `email` already has a pending/accepted invite for this
@@ -391,10 +418,10 @@ class Database:
         """
         with self.conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO team_invites (organization_id, email, role, invited_by)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO team_invites (organization_id, email, role, invited_by, first_name, last_name)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING id
-            """, (organization_id, email, role, invited_by))
+            """, (organization_id, email, role, invited_by, first_name, last_name))
             invite_id = cur.fetchone()[0]
         self.conn.commit()
         logger.info(f"Database: created team invite {invite_id} for {email} (role={role})")
@@ -403,14 +430,15 @@ class Database:
     def list_pending_invites(self, organization_id: str) -> list:
         with self.conn.cursor() as cur:
             cur.execute("""
-                SELECT id, email, role, created_at
+                SELECT id, email, role, created_at, first_name, last_name
                 FROM team_invites
                 WHERE organization_id = %s AND status = 'pending'
                 ORDER BY created_at
             """, (organization_id,))
             rows = cur.fetchall()
         return [
-            {"id": str(r[0]), "email": r[1], "role": r[2], "created_at": str(r[3])}
+            {"id": str(r[0]), "email": r[1], "role": r[2], "created_at": str(r[3]),
+             "first_name": r[4], "last_name": r[5]}
             for r in rows
         ]
 
@@ -454,7 +482,7 @@ class Database:
         """
         with self.conn.cursor() as cur:
             cur.execute("""
-                SELECT id, organization_id, role FROM team_invites
+                SELECT id, organization_id, role, first_name, last_name FROM team_invites
                 WHERE email = %s AND status = 'pending'
                 ORDER BY created_at
                 LIMIT 1
@@ -462,7 +490,7 @@ class Database:
             invite = cur.fetchone()
             if not invite:
                 return None
-            invite_id, organization_id, role = invite
+            invite_id, organization_id, role, first_name, last_name = invite
 
             cur.execute(
                 "UPDATE users SET organization_id = %s, role = %s WHERE id = %s",
@@ -473,6 +501,9 @@ class Database:
                 (invite_id,),
             )
         self.conn.commit()
+        if first_name and last_name:
+            # The name the admin entered becomes the person's name, unless they already filled in their own.
+            self.set_user_names(email, first_name, last_name, only_if_missing=True)
         logger.info(f"Database: user {user_id} accepted invite {invite_id} into organization {organization_id}")
         return {"organization_id": str(organization_id), "role": role}
 

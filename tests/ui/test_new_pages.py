@@ -75,10 +75,49 @@ def test_enterprise_page_shows_structure_and_invites_with_scope(page, site):
     assert "Acme <b>Corp</b>" in page.inner_text("body") and page.locator(".card h2 b").count() == 0, "the organization name must be shown as text, not markup"
     assert not page.errors
     page.fill('[data-inv-email="o1"]', "viewer@x.io")
+    # First and last name are required: nothing is sent without them.
+    page.click('[data-invite="o1"]')
+    page.wait_for_timeout(300)
+    assert not [p for p in posts if p["action"] == "invite_member"], "an invite without a name must not be sent"
+    page.fill('[data-inv-first="o1"]', "Vera")
+    page.fill('[data-inv-last="o1"]', "Viewer")
+    # A viewer must be scoped to a business unit ("Whole organization" is only for admins and Security).
+    page.click('[data-invite="o1"]')
+    page.wait_for_timeout(300)
+    assert not [p for p in posts if p["action"] == "invite_member"], "a viewer for the whole organization must not be sent"
+    page.select_option('[data-inv-unit="o1"]', "u1")
     page.click('[data-invite="o1"]')
     page.wait_for_timeout(300)
     inv = next(p for p in posts if p["action"] == "invite_member")
     assert inv["email"] == "viewer@x.io" and inv["role"] == "viewer" and inv["business_unit_id"] == "u1" and inv["organization_id"] == "o1"
+    assert inv["first_name"] == "Vera" and inv["last_name"] == "Viewer"
+    # The Security role can be given for the whole organization.
+    posts.clear()
+    page.fill('[data-inv-first="o1"]', "Sam")       # the form is re-drawn after an invite
+    page.fill('[data-inv-last="o1"]', "Security")
+    page.fill('[data-inv-email="o1"]', "sec@x.io")
+    page.select_option('[data-inv-role="o1"]', "security")
+    page.select_option('[data-inv-unit="o1"]', "")
+    page.click('[data-invite="o1"]')
+    page.wait_for_timeout(300)
+    inv = next(p for p in posts if p["action"] == "invite_member")
+    assert inv["role"] == "security" and inv["business_unit_id"] is None
+
+
+@pytest.mark.flow("E2E-ONB-001")
+def test_enterprise_members_show_their_names_as_text(page, site):
+    org = {"id": "o1", "name": "Acme", "owner_email": "me@x.io", "my_role": "owner", "my_scope_business_unit_id": None,
+           "business_units": [{"id": "u1", "name": "alpha", "accounts": []}],
+           "members": [{"id": "m1", "email": "sec@x.io", "role": "security", "business_unit_id": None, "created_at": "2026-11-30",
+                        "first_name": '<img src=x onerror="window.__xss=1">', "last_name": "Smit"}]}
+    page.route("**/default/get-dashboard-data**", lambda r: _fulfill(r, {"accounts": []}))
+    page.route("**/default/enterprise**", lambda r: _fulfill(r, {"organizations": [org]}))
+    page.goto(f"{site}/enterprise.html?account_id={ACCOUNT}")
+    page.wait_for_selector("table")
+    body = page.inner_text("body")
+    assert "Smit" in body and "sec@x.io" in body
+    assert page.evaluate("window.__xss") is None, "a member name must be shown as text"
+    assert page.locator('[data-role="m1"]').input_value() == "security"
 
 
 @pytest.mark.flow("E2E-WS-001")

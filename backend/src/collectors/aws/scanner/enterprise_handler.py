@@ -3,13 +3,16 @@ enterprise_handler.py
 Enterprise structure and permissions (issue #279: Enterprise Onboarding / Enterprise Permissions).
 
   Organization  -> Business Units -> AWS accounts (each account is assigned by ITS OWNER, who thereby consents)
-  Members       -> role (org_admin | bu_admin | viewer) scoped to the whole organization or to ONE business unit
+  Members       -> role (org_admin | bu_admin | security | viewer) scoped to the whole organization or to ONE business unit;
+                   first and last name are required when inviting someone
 
 Access rule enforced everywhere by tenant_auth.guard:
   * the owner of an account always has full access to it;
   * an organization's owner (and its org_admins) can reach every account assigned to a business unit of the organization;
   * a member scoped to a business unit reaches ONLY the accounts of that unit;
-  * viewers can read but never change anything.
+  * viewers can read but never change anything;
+  * security members read like viewers and are, with org_admins and owners, the only ones who see security paths
+    (attack paths, privilege-escalation paths, Security Agents: tenant_auth.may_view_security_paths).
 
 POST actions: create_organization, create_business_unit, assign_account, unassign_account, invite_member,
               update_member, remove_member, delete_organization
@@ -29,7 +32,9 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 REGION = os.environ.get("SECRET_REGION", "eu-west-1")
-ROLES = ("org_admin", "bu_admin", "viewer")
+ROLES = ("org_admin", "bu_admin", "security", "viewer")
+ORG_WIDE_ROLES = ("org_admin", "security")   # may be given for the whole organization
+_NAME_BAD = re.compile(r"[<>\x00-\x1f\x7f]")
 _EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 CORS = {
@@ -64,7 +69,9 @@ CREATE TABLE IF NOT EXISTS org_members (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id  UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     email            TEXT NOT NULL,
-    role             TEXT NOT NULL CHECK (role IN ('org_admin', 'bu_admin', 'viewer')),
+    role             TEXT NOT NULL CHECK (role IN ('org_admin', 'bu_admin', 'security', 'viewer')),
+    first_name       TEXT,
+    last_name        TEXT,
     business_unit_id UUID REFERENCES business_units(id) ON DELETE CASCADE,
     invited_by       TEXT,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -99,6 +106,16 @@ def _role_in_org(cur, org_id, email):
                 (org_id, email))
     m = cur.fetchone()
     return (m[0], str(m[1]) if m[1] else None) if m else (None, None)
+
+
+def clean_name(value, label):
+    """A first or last name as a person types it: trimmed, 1-100 characters, at least one letter, no markup."""
+    v = " ".join(str(value or "").split())
+    if not v:
+        return None, f"{label} is required"
+    if len(v) > 100 or _NAME_BAD.search(v) or not any(ch.isalpha() for ch in v):
+        return None, f"{label} must be 1-100 characters and contain letters"
+    return v, None
 
 
 def _can_manage(role):
@@ -146,8 +163,10 @@ def _overview(cur, email):
             units.append({"id": str(bu_id), "name": bu_name, "accounts": [{"id": str(a), "name": n} for a, n in cur.fetchall()]})
         members = []
         if _can_manage(role):
-            cur.execute("SELECT id, email, role, business_unit_id, created_at FROM org_members WHERE organization_id = %s ORDER BY created_at", (org_id,))
-            members = [{"id": str(i), "email": e, "role": r, "business_unit_id": str(b) if b else None, "created_at": c} for i, e, r, b, c in cur.fetchall()]
+            cur.execute("""SELECT id, email, role, business_unit_id, created_at, first_name, last_name FROM org_members
+                           WHERE organization_id = %s ORDER BY created_at""", (org_id,))
+            members = [{"id": str(i), "email": e, "role": r, "business_unit_id": str(b) if b else None, "created_at": c,
+                        "first_name": fn, "last_name": ln} for i, e, r, b, c, fn, ln in cur.fetchall()]
         out.append({"id": str(org_id), "name": name, "owner_email": owner, "created_at": created, "my_role": role,
                     "my_scope_business_unit_id": scope, "business_units": units, "members": members})
     return out
@@ -248,14 +267,21 @@ def handler(event, context):
                         return _resp(400, {"error": f"role must be one of {ROLES}"})
                     if new_role == "org_admin" and bu_id:
                         return _resp(400, {"error": "org_admin applies to the whole organization"})
-                    if new_role != "org_admin" and not bu_id:
+                    if new_role not in ORG_WIDE_ROLES and not bu_id:
                         return _resp(400, {"error": "bu_admin and viewer must be scoped to a business_unit_id"})
+                    first, problem = clean_name(body.get("first_name"), "First name")
+                    if problem:
+                        return _resp(400, {"error": problem})
+                    last, problem = clean_name(body.get("last_name"), "Last name")
+                    if problem:
+                        return _resp(400, {"error": problem})
                     if bu_id:
                         cur.execute("SELECT 1 FROM business_units WHERE id = %s AND organization_id = %s", (bu_id, org_id))
                         if not cur.fetchone():
                             return _resp(400, {"error": "that business unit is not part of this organization"})
-                    cur.execute("""INSERT INTO org_members (organization_id, email, role, business_unit_id, invited_by) VALUES (%s, %s, %s, %s, %s)
-                                   ON CONFLICT DO NOTHING RETURNING id""", (org_id, to, new_role, bu_id, email))
+                    cur.execute("""INSERT INTO org_members (organization_id, email, role, business_unit_id, invited_by, first_name, last_name)
+                                   VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                   ON CONFLICT DO NOTHING RETURNING id""", (org_id, to, new_role, bu_id, email, first, last))
                     row = cur.fetchone()
                     if not row:
                         return _resp(409, {"error": "that person already has this access"})

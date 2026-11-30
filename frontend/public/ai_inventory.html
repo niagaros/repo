@@ -63,7 +63,7 @@ pre{background:#0d1017;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-si
 </style>
 </head>
 <body>
-<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-ciem">Cloud Entitlements</a><a id="nav-sa">Security Agents</a><a id="nav-int">Integrations</a></header>
+<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-ciem">Cloud Entitlements</a><a id="nav-sa">Security Agents</a><a id="nav-int">Marketplace</a></header>
 <main>
   <h1>AI Inventory</h1>
   <div class="sub">Every AI application, agent, model, provider, MCP server, tool, knowledge base and AI identity Niagaros can find in your
@@ -111,7 +111,7 @@ const relLabel = t => t.toLowerCase().replace(/_/g, ' ');
 const opts = (list, sel, labels) => list.map(x => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc((labels || {})[x] || x)}</option>`).join('');
 document.getElementById('nav-dash').onclick = () => location.href = 'niagaros-dashboard.html' + q();
 document.getElementById('nav-ciem').onclick = () => location.href = 'ciem.html' + q();
-document.getElementById('nav-int').onclick = () => location.href = 'integrations.html' + q();
+document.getElementById('nav-int').onclick = () => location.href = 'marketplace.html' + q();
 document.getElementById('nav-sa').onclick = () => location.href = 'security_agents.html' + q();
 
 async function api(view, extra) {

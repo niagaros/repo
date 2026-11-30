@@ -20,8 +20,10 @@ psycopg2 = pytest.importorskip("psycopg2")
 DSN = os.environ.get("NIAGAROS_PGTEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="blocked: set NIAGAROS_PGTEST_DSN to a throwaway PostgreSQL")
 
-SCHEMA = ["tests/fixtures/ciem_schema.sql", "tests/fixtures/ai_inventory_schema.sql", "tests/fixtures/security_agents_schema.sql",
-          "migrations/024_security_audit_log.sql", "migrations/026_enterprise.sql", "migrations/032_ciem.sql",
+SCHEMA = ["tests/fixtures/ciem_schema.sql", "tests/fixtures/base_schema.sql", "migrations/002_organizations_and_team.sql",
+          "tests/fixtures/ai_inventory_schema.sql", "tests/fixtures/security_agents_schema.sql",
+          "migrations/024_security_audit_log.sql", "migrations/026_enterprise.sql", "migrations/044_security_role_and_names.sql",
+          "migrations/032_ciem.sql",
           "migrations/033_ai_inventory.sql", "migrations/034_security_agents.sql", "migrations/034_security_agents.sql"]
 NOW = datetime.now(timezone.utc)
 ADMIN_ARN = "arn:aws:iam::111122223333:user/dev"
@@ -500,3 +502,33 @@ def test_attack_surface_path_is_published_with_sla_and_resolves_once_closed(conn
         state, reason = cur.fetchone()
     conn.rollback()
     assert state == "resolved" and "no longer reachable" in reason
+
+
+def test_security_agents_are_only_for_roles_that_may_see_security_paths(conn, accounts, api):
+    """Attack paths, detections and incidents: organization admins and the Security role, not every member."""
+    a = accounts["a"]
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO organizations (name, owner_email) VALUES ('SA org', 'orgowner@a.test') RETURNING id")
+        org = cur.fetchone()[0]
+        cur.execute("INSERT INTO business_units (organization_id, name) VALUES (%s, 'Ops') RETURNING id", (org,))
+        bu = cur.fetchone()[0]
+        cur.execute("INSERT INTO bu_accounts (business_unit_id, cloud_account_id) VALUES (%s, %s)", (bu, a))
+        for email, role, scoped in (("sec@a.test", "security", False), ("view@a.test", "viewer", True),
+                                    ("bua@a.test", "bu_admin", True), ("orgadmin@a.test", "org_admin", False)):
+            cur.execute("INSERT INTO org_members (organization_id, email, role, business_unit_id) VALUES (%s, %s, %s, %s)",
+                        (org, email, role, bu if scoped else None))
+    conn.commit()
+    for email, allowed in (("owner@a.test", True), ("orgowner@a.test", True), ("orgadmin@a.test", True),
+                           ("sec@a.test", True), ("view@a.test", False), ("bua@a.test", False)):
+        s, d = api(email, "GET", {"cloud_account_id": a, "view": "access"})
+        assert s == 200 and d == {"security_paths": allowed}, email
+        s, d = api(email, "GET", {"cloud_account_id": a, "view": "attack_paths"})
+        assert (s == 200) == allowed, (email, s, d)
+        if not allowed:
+            assert s == 403 and d["code"] == "security_role_required" and "Security role" in d["error"]
+    # Someone without access to the account learns nothing, not even whether paths exist.
+    s, d = api("stranger@x.test", "GET", {"cloud_account_id": a, "view": "access"})
+    assert s == 403 and d == {"error": "Forbidden"}
+    # A refused member cannot change anything here either.
+    s, d = api("view@a.test", "POST", body={"cloud_account_id": a, "action": "save_settings", "environment": "production"})
+    assert s == 403

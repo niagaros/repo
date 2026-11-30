@@ -98,17 +98,10 @@ body{font-family:'Inter',sans-serif;background:#f0f2f5;color:#111827;display:fle
 </head>
 <body>
 
-<aside class="sb">
+<aside class="sb" id="sb">
   <div class="sb-logo"><div class="sb-logo-icon">🛡</div><div class="sb-logo-text">Niagaros</div></div>
-  <nav class="sb-nav">
-    <div class="ni-item" onclick="dashTo('dashboard')"><span class="ni">⌘</span><span>Dashboard</span></div>
-    <div class="ni-item" onclick="location.href='questionnaire_automation.html'"><span class="ni">🧾</span><span>Questionnaires</span></div>
-    <div class="ni-item" onclick="location.href='trust_center.html'"><span class="ni">🔒</span><span>Trust Center</span></div>
-    <div class="ni-item" onclick="location.href='tprm.html'"><span class="ni">🤝</span><span>Third-Party Risk</span></div>
-    <div class="ni-item" onclick="location.href='audit_management.html'"><span class="ni">📋</span><span>Audit Management</span></div>
-    <div class="ni-item" onclick="location.href='calculators.html'"><span class="ni">🧮</span><span>Calculators</span></div>
-    <div class="ni-item on" onclick="location.href='ai_agent.html'"><span class="ni">🤖</span><span>AI Agent</span></div>
-  </nav>
+  <nav class="sb-nav" aria-label="Main navigation"></nav>
+  <script src="nav.js"></script>
 </aside>
 
 <div class="main">

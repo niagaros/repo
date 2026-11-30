@@ -29,7 +29,7 @@ import boto3
 import psycopg2
 from psycopg2.extras import Json
 
-from collectors.aws.scanner.tenant_auth import authenticate, guard
+from collectors.aws.scanner.tenant_auth import SECURITY_PATH_DENIED, authenticate, guard, may_view_security_paths
 from collectors.aws.scanner.ciem_engine import POLICY_RULES, REVIEW_REPEAT_DAYS, REVIEW_SCOPE_SQL, SEV_ORDER, validate_custom_policy
 
 logger = logging.getLogger(__name__)
@@ -205,6 +205,35 @@ def view_paths(cur, account):
         out.append({"arn": arn, "name": name, "kind": kind, "escalation": esc or [], "can_assume": assume or []})
     out.sort(key=lambda x: -len(x["escalation"]))
     return {"paths": out}
+
+
+def _is_path_finding(cur, account, fid):
+    if not isinstance(fid, str) or not UUID_RE.match(fid):
+        return False
+    cur.execute("SELECT 1 FROM ciem_findings WHERE id = %s AND cloud_account_id = %s AND category = 'privilege_escalation'", (fid, account))
+    return cur.fetchone() is not None
+
+
+def _without_paths_identity(out):
+    """Identity detail for a role that may not see security paths: the escalation steps are left out, the count stays."""
+    identity = dict(out.get("identity") or {})
+    hidden = len(identity.get("escalation") or [])
+    identity["escalation"] = []
+    identity["escalation_hidden"] = hidden
+    # Which roles this identity can assume (and whether they are admin roles) is the other half of a path.
+    identity["can_assume_hidden"] = len(identity.get("can_assume") or [])
+    identity["can_assume"] = []
+    identity["security_paths_restricted"] = True
+    return {**out, "identity": identity}
+
+
+def _without_paths_finding(out):
+    """A privilege-escalation finding without the path itself (which permissions, in which order, lead to admin)."""
+    f = dict(out.get("finding") or {})
+    if f.get("category") == "privilege_escalation":
+        f["details"] = {"security_paths_restricted": True, "note": SECURITY_PATH_DENIED}
+        f["recommendation"] = {"security_paths_restricted": True}
+    return {**out, "finding": f}
 
 
 def view_external(cur, account):
@@ -579,6 +608,8 @@ def handle(event, conn):
     if denied:
         return _resp(denied[0], {"error": denied[1]})
     actor = authenticate(event) or "unknown"
+    with conn.cursor() as cur:
+        paths_allowed = may_view_security_paths(cur, actor, account.lower())
     try:
         with conn.cursor() as cur:
             # Risk acceptances end on their date even between scans.
@@ -589,9 +620,13 @@ def handle(event, conn):
             if method == "GET":
                 view = qs.get("view", "overview")
                 if view == "identity":
-                    return _resp(200, view_identity(cur, account, qs.get("arn")))
+                    out = view_identity(cur, account, qs.get("arn"))
+                    return _resp(200, out if paths_allowed else _without_paths_identity(out))
                 if view == "finding":
-                    return _resp(200, view_finding(cur, account, qs.get("finding_id")))
+                    out = view_finding(cur, account, qs.get("finding_id"))
+                    return _resp(200, out if paths_allowed else _without_paths_finding(out))
+                if view == "paths" and not paths_allowed:
+                    return _resp(403, {"error": SECURITY_PATH_DENIED, "code": "security_role_required"})
                 if view == "review":
                     return _resp(200, view_review(cur, account, qs.get("review_id")))
                 if view == "business_units":
@@ -608,6 +643,9 @@ def handle(event, conn):
             action = body.get("action")
             if action not in ACTIONS:
                 return _resp(400, {"error": "unknown action"})
+            if not paths_allowed and action in ("create_ticket", "refresh_ticket") and _is_path_finding(cur, account, body.get("finding_id")):
+                # The ticket text holds the escalation path (which permissions, how): same rule as viewing it.
+                return _resp(403, {"error": SECURITY_PATH_DENIED, "code": "security_role_required"})
             result = ACTIONS[action](cur, account, body, actor)
         conn.commit()
         note = result.pop("_notify", None) if isinstance(result, dict) else None

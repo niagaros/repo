@@ -45,7 +45,8 @@ import boto3
 import psycopg2
 from psycopg2.extras import Json
 
-from collectors.aws.scanner.tenant_auth import ACCESS_SQL, account_allowed, authenticate, guard
+from collectors.aws.scanner.tenant_auth import (ACCESS_SQL, SECURITY_PATH_DENIED, account_allowed, authenticate, guard,
+                                                 may_view_security_paths)
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -692,7 +693,39 @@ def _integrations(cur, account):
     return [{"id": str(a), "provider": b, "project": c} for a, b, c in cur.fetchall()]
 
 
-def view_issue(conn, cur, account, issue_id, viewer=None):
+def _path_issue_ids(cur, account):
+    """Ids of critical issues that ARE a privilege-escalation path (a CIEM escalation_paths finding). Their evidence,
+    AI explanation and ticket text describe the path, so they are only for roles that may see security paths."""
+    try:
+        cur.execute("SAVEPOINT path_ids")
+        cur.execute("""SELECT ci.id::text FROM critical_issues ci JOIN ciem_findings f ON f.id = ci.source_id
+                       WHERE ci.cloud_account_id = %s AND ci.source = 'ciem_findings' AND f.rule = 'escalation_paths'""", (account,))
+        ids = {r[0] for r in cur.fetchall()}
+        cur.execute("RELEASE SAVEPOINT path_ids")
+        return ids
+    except Exception:  # noqa: BLE001 - an environment without CIEM tables has no path issues
+        cur.execute("ROLLBACK TO SAVEPOINT path_ids")
+        return set()
+
+
+def _without_path_ai(result, path_ids):
+    """Drops the AI explanation of path issues from an issue / issue list / export for a role without path access."""
+    def clean(node):
+        # Issues also appear inside the overview (e.g. lists of overdue issues), so walk the whole result.
+        if isinstance(node, dict):
+            if str(node.get("id")) in path_ids and node.get("ai_explanation"):
+                node["ai_explanation"] = {"security_paths_restricted": True, "note": SECURITY_PATH_DENIED}
+            for v in node.values():
+                clean(v)
+        elif isinstance(node, list):
+            for v in node:
+                clean(v)
+    if path_ids:
+        clean(result)
+    return result
+
+
+def view_issue(conn, cur, account, issue_id, viewer=None, paths_allowed=True):
     settings = _settings(cur, account)
     failing = sync_issues(cur, account, settings, _notify_overdue(conn))
     rows = _issue_rows(cur, account, [issue_id])
@@ -709,13 +742,16 @@ def view_issue(conn, cur, account, issue_id, viewer=None):
                        AND at > NOW() - interval '1 hour'""", (issue_id, viewer))
         if not cur.fetchone():
             _event(cur, issue_id, account, viewer, "viewed")
-    try:
-        cur.execute("SAVEPOINT paths")
-        paths = _attack_paths(cur, account, issue, src)
-        cur.execute("RELEASE SAVEPOINT paths")
-    except Exception:  # noqa: BLE001 - an environment without CIEM tables still shows the issue
-        cur.execute("ROLLBACK TO SAVEPOINT paths")
-        paths = {"available": False, "reason": "Identity data could not be read"}
+    if not paths_allowed:
+        paths = {"available": False, "restricted": True, "reason": SECURITY_PATH_DENIED}
+    else:
+        try:
+            cur.execute("SAVEPOINT paths")
+            paths = _attack_paths(cur, account, issue, src)
+            cur.execute("RELEASE SAVEPOINT paths")
+        except Exception:  # noqa: BLE001 - an environment without CIEM tables still shows the issue
+            cur.execute("ROLLBACK TO SAVEPOINT paths")
+            paths = {"available": False, "reason": "Identity data could not be read"}
     try:
         cur.execute("SAVEPOINT integ")
         integrations = _integrations(cur, account)
@@ -723,9 +759,12 @@ def view_issue(conn, cur, account, issue_id, viewer=None):
     except Exception:  # noqa: BLE001
         cur.execute("ROLLBACK TO SAVEPOINT integ")
         integrations = []
-    return {"issue": issue, "evidence": (src or {}).get("evidence"), "description": (src or {}).get("description"),
-            "recommendation": (src or {}).get("recommendation"),
-            "recommendation_detail": (src or {}).get("recommendation_detail"), "history": history,
+    evidence, rec, rec_detail = (src or {}).get("evidence"), (src or {}).get("recommendation"), (src or {}).get("recommendation_detail")
+    if not paths_allowed and issue.get("source") == "ciem_findings" and issue.get("check_id") == "escalation_paths":
+        # The evidence of a privilege-escalation finding IS the path (which permissions lead to admin).
+        evidence, rec, rec_detail = {"security_paths_restricted": True, "note": SECURITY_PATH_DENIED}, None, None
+    return {"issue": issue, "evidence": evidence, "description": (src or {}).get("description"),
+            "recommendation": rec, "recommendation_detail": rec_detail, "history": history,
             "attack_paths": paths, "integrations": integrations}
 
 
@@ -1081,7 +1120,13 @@ def handler(event, context):
             account = (body if method == "POST" else qs).get("cloud_account_id")
             if not isinstance(account, str) or not UUID_RE.match(account):
                 return _resp(400, {"error": "cloud_account_id is required"})
+            paths_allowed = may_view_security_paths(cur, email, account)
+            path_ids = set() if paths_allowed else _path_issue_ids(cur, account)
             if method == "POST":
+                if (not paths_allowed and body.get("action") in ("explain", "create_ticket", "refresh_ticket")
+                        and str(body.get("issue_id") or "").lower() in path_ids):
+                    # The explanation and the ticket text would contain the escalation path itself.
+                    return _resp(403, {"error": SECURITY_PATH_DENIED, "code": "security_role_required"})
                 result = do_action(cur, account, email, body)
                 conn.commit()
                 return _resp(200, result)
@@ -1094,14 +1139,14 @@ def handler(event, context):
                 iid = qs.get("issue_id")
                 if not isinstance(iid, str) or not UUID_RE.match(iid):
                     return _resp(404, {"error": "Issue not found"})
-                result = view_issue(conn, cur, account, iid, viewer=email)
+                result = view_issue(conn, cur, account, iid, viewer=email, paths_allowed=paths_allowed)
             elif view == "history":
                 result = view_history(cur, account)
             elif view == "settings":
                 result = _settings(cur, account)
             elif view == "export":
                 fmt = qs.get("format") if qs.get("format") in ("csv", "json") else "csv"
-                result = view_export(conn, cur, account, fmt)
+                result = _without_path_ai(view_export(conn, cur, account, fmt), path_ids)
                 conn.commit()
                 _flush_notifications(conn)
                 if fmt == "csv":
@@ -1110,6 +1155,7 @@ def handler(event, context):
                 return _resp(200, result)
             else:
                 return _resp(400, {"error": "Unknown view"})
+            result = _without_path_ai(result, path_ids)
             conn.commit()
             _flush_notifications(conn)
             return _resp(200, result)

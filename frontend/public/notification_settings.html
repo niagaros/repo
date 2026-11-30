@@ -103,17 +103,10 @@ td.domain{font-weight:600;text-transform:capitalize}
 </head>
 <body>
 
-<aside class="sb">
+<aside class="sb" id="sb">
   <div class="sb-logo"><div class="sb-logo-icon">🛡</div><div class="sb-logo-text">Niagaros</div></div>
-  <nav class="sb-nav">
-    <div class="ni-item" onclick="dashTo()"><span class="ni">⌘</span><span>Dashboard</span></div>
-    <div class="ni-item" onclick="location.href='questionnaire_automation.html'+qs()"><span class="ni">🧾</span><span>Questionnaires</span></div>
-    <div class="ni-item" onclick="location.href='trust_center.html'+qs()"><span class="ni">🔒</span><span>Trust Center</span></div>
-    <div class="ni-item" onclick="location.href='tprm.html'+qs()"><span class="ni">🤝</span><span>Third-Party Risk</span></div>
-    <div class="ni-item" onclick="location.href='audit_management.html'+qs()"><span class="ni">📋</span><span>Audit Management</span></div>
-    <div class="ni-item" onclick="location.href='calculators.html'+qs()"><span class="ni">🧮</span><span>Calculators</span></div>
-    <div class="ni-item on"><span class="ni">🔔</span><span>Notification Settings</span></div>
-  </nav>
+  <nav class="sb-nav" aria-label="Main navigation"></nav>
+  <script src="nav.js"></script>
 </aside>
 
 <div class="main">

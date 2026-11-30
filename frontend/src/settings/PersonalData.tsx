@@ -58,7 +58,9 @@ export default function PersonalData() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [avatar,       setAvatar]       = useState("");
-  const [fullName,     setFullName]     = useState("");
+  const [firstName,    setFirstName]    = useState("");
+  const [lastName,     setLastName]     = useState("");
+  const [nameErrors,   setNameErrors]   = useState<{ first?: string; last?: string }>({});
   const [title,        setTitle]        = useState("");
   const [phone,        setPhone]        = useState("");
   const [sex,          setSex]          = useState("");
@@ -83,7 +85,14 @@ export default function PersonalData() {
         if (!resp.ok) return;
         const data = await resp.json();
         if (data.avatar_data)    setAvatar(data.avatar_data);
-        if (data.full_name)      setFullName(data.full_name);
+        if (data.first_name)     setFirstName(data.first_name);
+        if (data.last_name)      setLastName(data.last_name);
+        // Profiles from before first/last name were separate: offer the old full name as a starting point.
+        if (!data.first_name && !data.last_name && data.full_name) {
+          const parts = String(data.full_name).trim().split(/\s+/);
+          setFirstName(parts[0] || "");
+          setLastName(parts.slice(1).join(" "));
+        }
         if (data.title)          setTitle(data.title);
         if (data.phone)          setPhone(data.phone);
         if (data.sex)            setSex(data.sex);
@@ -106,6 +115,12 @@ export default function PersonalData() {
   };
 
   const handleSave = async () => {
+    // First and last name are required for everyone (also checked by the API).
+    const errs: { first?: string; last?: string } = {};
+    if (!firstName.trim()) errs.first = "First name is required";
+    if (!lastName.trim()) errs.last = "Last name is required";
+    setNameErrors(errs);
+    if (errs.first || errs.last) { setError("Please fill in your first and last name."); return; }
     setSaving(true);
     setError("");
     try {
@@ -117,7 +132,7 @@ export default function PersonalData() {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          full_name: fullName, title, phone, sex,
+          first_name: firstName.trim(), last_name: lastName.trim(), title, phone, sex,
           date_of_birth: dob || null,
           place_of_birth: placeOfBirth,
           nationality, language,
@@ -167,7 +182,7 @@ export default function PersonalData() {
               <img src={avatar} alt="avatar" style={{ width: 88, height: 88, borderRadius: "50%", objectFit: "cover", border: "3px solid #1e2433" }} />
             ) : (
               <div style={{ width: 88, height: 88, borderRadius: "50%", background: "linear-gradient(135deg,#ef4444,#b91c1c)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 32, fontWeight: 700, color: "#fff", border: "3px solid #1e2433" }}>
-                {(fullName || email).charAt(0).toUpperCase()}
+                {(firstName || email).charAt(0).toUpperCase()}
               </div>
             )}
             <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={handlePhotoChange} />
@@ -184,11 +199,20 @@ export default function PersonalData() {
           {/* Fields */}
           <div style={{ flex: 1, minWidth: 280 }}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 20px" }}>
-              <div style={{ gridColumn: "1 / -1" }}>
-                <Field label="Full name">
-                  <FocusInput placeholder="Jane Doe" value={fullName} onChange={e => setFullName(e.target.value)} />
-                </Field>
-              </div>
+              <Field label="First name *">
+                <FocusInput placeholder="Jane" value={firstName} required aria-required="true" maxLength={100}
+                  aria-invalid={!!nameErrors.first} autoComplete="given-name"
+                  style={nameErrors.first ? { borderColor: "#ef4444" } : undefined}
+                  onChange={e => { setFirstName(e.target.value); setNameErrors(n => ({ ...n, first: undefined })); }} />
+                {nameErrors.first && <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 5 }}>{nameErrors.first}</div>}
+              </Field>
+              <Field label="Last name *">
+                <FocusInput placeholder="Doe" value={lastName} required aria-required="true" maxLength={100}
+                  aria-invalid={!!nameErrors.last} autoComplete="family-name"
+                  style={nameErrors.last ? { borderColor: "#ef4444" } : undefined}
+                  onChange={e => { setLastName(e.target.value); setNameErrors(n => ({ ...n, last: undefined })); }} />
+                {nameErrors.last && <div style={{ color: "#fca5a5", fontSize: 12, marginTop: 5 }}>{nameErrors.last}</div>}
+              </Field>
               <Field label="Title">
                 <FocusSelect value={title} onChange={e => setTitle(e.target.value)}>
                   {TITLES.map(t => <option key={t} value={t}>{t || "Select title"}</option>)}

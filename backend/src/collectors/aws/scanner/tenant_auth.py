@@ -215,6 +215,49 @@ def account_allowed(cur, email, account_id, write=False):
     return len(cur.fetchall()) == 1
 
 
+# Security paths (attack paths, privilege-escalation paths, Security Agents) show exactly how an attacker could move
+# through a customer's AWS account, so not everyone with access to the account may see them. Allowed:
+#   - the account owner;
+#   - the owner of an organization the account belongs to;
+#   - organization members with the org_admin or security role (org-wide, or in the business unit holding the account).
+# bu_admins and viewers keep their normal access but do not see security paths. Whoever's team role was lowered to
+# compliance or viewer (or who was deactivated) never sees them, whichever of the routes above applies: otherwise a
+# lowered owner could create an organization of their own and give the access back to themselves.
+SECURITY_PATH_ROLES = ("org_admin", "security")
+SECURITY_PATH_DENIED = "Security paths are only visible to the Security role and organization admins. Ask an organization admin for the Security role."
+SECURITY_PATH_SQL = """
+SELECT 1 FROM cloud_accounts c
+WHERE c.id = %(acct)s::uuid
+  AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(u.email) = lower(%(email)s)
+                  AND (u.status <> 'active' OR u.role NOT IN ('admin', 'security')))
+  AND (
+    lower(c.owner_email) = lower(%(email)s)
+    OR EXISTS (
+      SELECT 1 FROM bu_accounts ba
+      JOIN business_units b ON b.id = ba.business_unit_id
+      JOIN organizations o ON o.id = b.organization_id
+      LEFT JOIN org_members m ON m.organization_id = o.id AND lower(m.email) = lower(%(email)s)
+      WHERE ba.cloud_account_id = c.id
+        AND ( lower(o.owner_email) = lower(%(email)s)
+              OR ( m.id IS NOT NULL
+                   AND (m.business_unit_id IS NULL OR m.business_unit_id = b.id)
+                   AND m.role IN ('org_admin', 'security') ) )
+    )
+  )
+"""
+
+
+def may_view_security_paths(cur, email, account_id):
+    """True when this caller may see attack and escalation paths for this account. Call it after guard() allowed
+    the request; with enforcement switched off (TENANT_AUTH_ENFORCE=0) it allows, like guard()."""
+    if os.environ.get("TENANT_AUTH_ENFORCE", "1") == "0":
+        return True
+    if not email or not _is_uuid(account_id):
+        return False
+    cur.execute(SECURITY_PATH_SQL, {"acct": str(account_id).lower(), "email": email})
+    return cur.fetchone() is not None
+
+
 def guard(event, conn, qs, body, refs=None, public=None):
     """None when allowed, else (status_code, message)."""
     if os.environ.get("TENANT_AUTH_ENFORCE", "1") == "0":

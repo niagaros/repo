@@ -195,33 +195,8 @@ body{font-family:'Inter',sans-serif;background:#f0f2f5;color:#111827;display:fle
     <div class="sb-logo-icon">🛡</div>
     <div class="sb-logo-text">Niagaros</div>
   </div>
-  <nav class="sb-nav">
-    <div class="ni-item" onclick="dashTo('dashboard')"><span class="ni">⌘</span><span class="nt">Dashboard</span></div>
-    <div class="ni-item" onclick="dashTo('inventory')"><span class="ni">📦</span><span class="nt">Inventory</span></div>
-    <div class="ni-item" onclick="dashTo('issues')"><span class="ni">⚠</span><span class="nt">Issues</span></div>
-    <div class="ni-item" onclick="dashTo('graph')"><span class="ni">🔗</span><span class="nt">Security Graph</span></div>
-    <div class="ni-item" onclick="dashTo('policies')"><span class="ni">📋</span><span class="nt">Policies</span></div>
-    <div class="ni-item" onclick="toggleDrop()"><span class="ni">✓</span><span class="nt">Compliance</span><span class="da" id="drop-arrow">▾</span></div>
-    <div class="drop-items" id="drop-items">
-      <div class="di" onclick="navTo('cis_controls.html')"><span class="di-dot" style="background:#0d9488"></span>CIS Controls v8.1</div>
-      <div class="di" onclick="navTo('cis_benchmark.html')"><span class="di-dot" style="background:#3b82f6"></span>CIS Benchmark</div>
-      <div class="di" onclick="navTo('iso27001.html')"><span class="di-dot" style="background:#10b981"></span>ISO 27001:2022</div>
-      <div class="di" onclick="navTo('nist_csf.html')"><span class="di-dot" style="background:#8b5cf6"></span>NIST CSF v2.0</div>
-      <div class="di" onclick="navTo('gdpr.html')"><span class="di-dot" style="background:#f59e0b"></span>GDPR</div>
-      <div class="di" onclick="navTo('soc2.html')"><span class="di-dot" style="background:#ec4899"></span>SOC 2</div>
-      <div class="di" onclick="navTo('custom_frameworks.html')"><span class="di-dot"></span>Custom Frameworks</div>
-    </div>
-    <div class="ni-item on" onclick="location.href='questionnaire_automation.html'"><span class="ni">🧾</span><span class="nt">Questionnaires</span></div>
-    <div class="ni-item" onclick="location.href='trust_center.html'+(currentAccountId?'?account_id='+encodeURIComponent(currentAccountId):'')"><span class="ni">🔒</span><span class="nt">Trust Center</span></div>
-    <div class="ni-item" onclick="location.href='tprm.html'+(currentAccountId?'?account_id='+encodeURIComponent(currentAccountId):'')"><span class="ni">🤝</span><span class="nt">Third-Party Risk</span></div>
-    <div class="ni-item" onclick="location.href='audit_management.html'+(currentAccountId?'?account_id='+encodeURIComponent(currentAccountId):'')"><span class="ni">📋</span><span class="nt">Audit Management</span></div>
-    <div class="ni-item" onclick="location.href='calculators.html'+(currentAccountId?'?account_id='+encodeURIComponent(currentAccountId):'')"><span class="ni">🧮</span><span class="nt">Calculators</span></div>
-    <div class="ni-item" onclick="dashTo('reports')"><span class="ni">📊</span><span class="nt">Reports</span></div>
-    <div class="ni-item" onclick="dashTo('projects')"><span class="ni">🗂</span><span class="nt">Projects</span></div>
-    <div class="nl">Security</div>
-    <div class="ni-item"><span class="ni">🔑</span><span class="nt">IAM Analysis</span></div>
-    <div class="ni-item"><span class="ni">🔔</span><span class="nt">Alerts</span></div>
-  </nav>
+  <nav class="sb-nav" aria-label="Main navigation"></nav>
+  <script src="nav.js"></script>
   <div class="sb-footer">
     <div class="ni-item"><span class="ni">⚙</span><span class="nt">Settings</span></div>
     <div class="ni-item"><span class="ni">❓</span><span class="nt">Help & Support</span></div>

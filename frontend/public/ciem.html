@@ -57,7 +57,7 @@ pre{background:#0d1017;color:#e2e8f0;border-radius:8px;padding:10px 12px;font-si
 </style>
 </head>
 <body>
-<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-int">Integrations</a></header>
+<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-int">Marketplace</a></header>
 <main>
   <h1>Cloud Entitlements (CIEM)</h1>
   <div class="sub">Who can do what in your AWS account, how that access was granted, whether it is used, and what to remove.
@@ -94,7 +94,7 @@ const sev = s => chip('sev-' + s, s);
 const basis = b => b ? `<span class="basis" title="observed = read from AWS; inferred = deduced; calculated = derived by Niagaros">${esc(b)}</span>` : '';
 const LABEL = {human:'Human', machine:'Machine', service_linked:'AWS service-linked', external:'External', unknown:'Unknown', group:'Group'};
 document.getElementById('nav-dash').onclick = () => location.href = 'niagaros-dashboard.html' + q();
-document.getElementById('nav-int').onclick = () => location.href = 'integrations.html' + q();
+document.getElementById('nav-int').onclick = () => location.href = 'marketplace.html' + q();
 
 async function api(view, extra) {
   const u = new URLSearchParams({cloud_account_id: accountId, view, ...(extra || {})});
@@ -228,6 +228,7 @@ async function openIdentity(arn) {
       <div class="note">“scoped” = only on specific resources; “conditional” = only when a policy condition holds.</div>
       ${(i.limitations || []).length ? `<div class="warn">${i.limitations.map(esc).join('<br>')}</div>` : ''}
       ${(i.escalation || []).length ? `<h3>Potential privilege-escalation paths</h3>${i.escalation.map(pathHtml).join('')}` : ''}
+      ${i.security_paths_restricted && (i.escalation_hidden || i.can_assume_hidden) ? `<div class="note">${esc(i.escalation_hidden || 0)} potential privilege-escalation path(s) and ${esc(i.can_assume_hidden || 0)} assumable role(s) not shown: security paths are only visible to the Security role and organization admins.</div>` : ''}
       ${(i.can_assume || []).length ? `<h3>Can assume these roles</h3><table><tbody>${i.can_assume.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.how)}${c.conditional ? ' (conditional)' : ''}</td><td>${c.target_admin ? chip('sev-high', 'admin role') : ''}</td></tr>`).join('')}</tbody></table>` : ''}
       ${(i.trust || []).length ? `<h3>Who can assume this role <span class="basis">observed</span></h3><table><tbody>${i.trust.map(t => `<tr><td>${esc(t.kind)}</td><td style="word-break:break-all">${esc(t.principal)}</td><td>${esc(t.class)}</td><td>${esc((t.conditions || []).join(', ') || 'no conditions')}</td></tr>`).join('')}</tbody></table>` : ''}
       ${i.credentials && i.kind === 'user' ? `<h3>Credentials <span class="basis">observed</span></h3><div class="kv"><div>Console password</div><div>${i.credentials.password_enabled ? 'yes, last used ' + esc(fmt(i.credentials.password_last_used)) : 'no'}</div>
@@ -481,6 +482,18 @@ document.addEventListener('click', async e => {
 
 if (!['overview','identities','findings','paths','external','reviews','units','settings','reports'].includes(tab)) tab = 'overview';
 setTab(tab);
+// Escalation paths are only for roles that may see security paths (the API refuses the rest); hide the tab for them.
+(async function hidePathsTabWithoutAccess(tries) {
+  if (!accountId) { if (tries < 40) setTimeout(() => hidePathsTabWithoutAccess(tries + 1), 500); return; }
+  try {
+    const r = await fetch(API + 'security-agents?view=access&cloud_account_id=' + encodeURIComponent(accountId));
+    const d = r.ok ? await r.json() : {security_paths: false};
+    if (d.security_paths) return;
+  } catch (e) { /* treat as no access */ }
+  const t = document.querySelector('[data-tab="paths"]');
+  if (t) t.hidden = true;
+  if (tab === 'paths') setTab('overview');
+})(0);
 </script>
 <script src="notifications-widget.js"></script>
 <script src="ai-agent-widget.js"></script>

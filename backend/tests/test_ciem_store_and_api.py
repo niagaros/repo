@@ -19,7 +19,8 @@ psycopg2 = pytest.importorskip("psycopg2")
 DSN = os.environ.get("NIAGAROS_PGTEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="blocked: set NIAGAROS_PGTEST_DSN to a throwaway PostgreSQL")
 
-SCHEMA = ["tests/fixtures/ciem_schema.sql", "migrations/024_security_audit_log.sql", "migrations/026_enterprise.sql",
+SCHEMA = ["tests/fixtures/ciem_schema.sql", "tests/fixtures/base_schema.sql", "migrations/002_organizations_and_team.sql",
+          "migrations/024_security_audit_log.sql", "migrations/026_enterprise.sql", "migrations/044_security_role_and_names.sql",
           "migrations/032_ciem.sql", "migrations/032_ciem.sql", "migrations/035_ciem_recurring_reviews.sql",
           "migrations/035_ciem_recurring_reviews.sql"]  # 032 twice: must be re-runnable
 ACCT_AWS = "111122223333"
@@ -450,3 +451,69 @@ def test_business_units_only_show_accounts_the_caller_may_see(api, conn, account
     conn.commit()
     s, d = api("viewer@a.test", "GET", {"cloud_account_id": a, "view": "business_units"})
     assert s == 200 and [u["name"] for u in d["business_units"]] == ["Retail"] and d["accounts_not_visible"] == 1
+
+
+def test_escalation_paths_are_only_for_roles_that_may_see_security_paths(conn, accounts, api):
+    """A viewer keeps CIEM (identities, findings) but not the escalation paths: not the Paths view, not the steps of a
+    privilege-escalation finding, not the escalation list of an identity."""
+    a = accounts["a"]
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO organizations (name, owner_email) VALUES ('CIEM org', 'owner@a.test') RETURNING id")
+        org = cur.fetchone()[0]
+        cur.execute("INSERT INTO business_units (organization_id, name) VALUES (%s, 'Ops') RETURNING id", (org,))
+        bu = cur.fetchone()[0]
+        cur.execute("INSERT INTO bu_accounts (business_unit_id, cloud_account_id) VALUES (%s, %s)", (bu, a))
+        cur.execute("INSERT INTO org_members (organization_id, email, role) VALUES (%s, 'ciemview@a.test', 'viewer')", (org,))
+        cur.execute("INSERT INTO org_members (organization_id, email, role) VALUES (%s, 'ciemsec@a.test', 'security')", (org,))
+        cur.execute("""INSERT INTO ciem_findings (cloud_account_id, fingerprint, rule, category, severity, title, identity_arn, details, recommendation)
+                       VALUES (%s, 'esc-test', 'escalation_paths', 'privilege_escalation', 'high', 'Potential privilege escalation: PassRole (bob)',
+                               'arn:aws:iam::111122223333:user/bob', %s, %s) RETURNING id""",
+                    (a, json.dumps({"path": {"how": "Create a Lambda with an admin role", "required_permissions": ["iam:PassRole", "lambda:CreateFunction"]}}),
+                     json.dumps({"current": "Grants iam:PassRole, lambda:CreateFunction", "proposed": "Remove one", "reason": "Create a Lambda with an admin role"})))
+        fid = str(cur.fetchone()[0])
+    conn.commit()
+    s, d = api("ciemview@a.test", "GET", {"cloud_account_id": a, "view": "paths"})
+    assert s == 403 and d["code"] == "security_role_required"
+    s, d = api("ciemview@a.test", "GET", {"cloud_account_id": a, "view": "finding", "finding_id": fid})
+    assert s == 200 and d["finding"]["title"].startswith("Potential privilege escalation")
+    body = json.dumps(d)
+    assert "PassRole" not in body.replace(d["finding"]["title"], ""), "the path itself must not reach a viewer"
+    assert d["finding"]["details"]["security_paths_restricted"] is True
+    s, d = api("ciemview@a.test", "GET", {"cloud_account_id": a, "view": "findings"})
+    assert s == 200, "the rest of CIEM stays available to a viewer"
+    for who in ("owner@a.test", "ciemsec@a.test"):
+        assert api(who, "GET", {"cloud_account_id": a, "view": "paths"})[0] == 200, who
+        s, d = api(who, "GET", {"cloud_account_id": a, "view": "finding", "finding_id": fid})
+        assert d["finding"]["details"]["path"]["required_permissions"] == ["iam:PassRole", "lambda:CreateFunction"], who
+
+
+def test_identity_detail_hides_escalation_steps_but_keeps_the_count():
+    from collectors.aws.scanner import ciem_handler as h
+    out = h._without_paths_identity({"identity": {"arn": "x", "escalation": [{"method": "a"}, {"method": "b"}],
+                                                  "can_assume": [{"name": "Admin", "how": "sts:AssumeRole", "target_admin": True}]},
+                                     "findings": []})
+    assert out["identity"]["escalation"] == [] and out["identity"]["escalation_hidden"] == 2
+    assert out["identity"]["can_assume"] == [] and out["identity"]["can_assume_hidden"] == 1, "assumable admin roles are a path too"
+    assert out["identity"]["security_paths_restricted"] is True and out["findings"] == []
+
+
+def test_a_ticket_for_an_escalation_finding_needs_path_access(conn, accounts, api):
+    """Codex review: the ticket text contains the path, so creating it follows the same rule as viewing it."""
+    a = accounts["a"]
+    with conn.cursor() as cur:
+        cur.execute("SELECT id FROM organizations WHERE name = 'CIEM org'")
+        org = cur.fetchone()[0]
+        cur.execute("SELECT id FROM business_units WHERE organization_id = %s", (org,))
+        bu = cur.fetchone()[0]
+        cur.execute("INSERT INTO org_members (organization_id, email, role, business_unit_id) VALUES (%s, 'ciembua@a.test', 'bu_admin', %s)", (org, bu))
+        cur.execute("SELECT id FROM ciem_findings WHERE fingerprint = 'esc-test'")
+        fid = str(cur.fetchone()[0])
+    conn.commit()
+    for action in ("create_ticket", "refresh_ticket"):
+        s, d = api("ciembua@a.test", "POST", body={"cloud_account_id": a, "action": action, "finding_id": fid,
+                                                   "integration_id": str(uuid.uuid4())})
+        assert s == 403 and d["code"] == "security_role_required", action
+    # The Security role gets past this check (and then fails on the made-up integration, not on the role).
+    s, d = api("ciemsec@a.test", "POST", body={"cloud_account_id": a, "action": "create_ticket", "finding_id": fid,
+                                               "integration_id": str(uuid.uuid4())})
+    assert d.get("code") != "security_role_required"

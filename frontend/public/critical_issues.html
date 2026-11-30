@@ -283,7 +283,7 @@ async function openIssue(id) {
               ${pth.targets.length ? `<div class="note" style="margin:2px 0 0">Reaches: ${pth.targets.map(esc).join(', ')}</div>` : ''}
               ${pth.gains.length ? `<div class="note" style="margin:2px 0 0">Gains: ${pth.gains.map(esc).join(', ')}</div>` : ''}</div>`).join('')}`
           : `<div class="note">The latest identity scan found no escalation path or assumable role for ${esc(d.attack_paths.scope)}.</div>`)
-        : `<div class="note">${esc((d.attack_paths || {}).reason || 'Not available')}.</div>`}
+        : `<div class="note">${esc(String((d.attack_paths || {}).reason || 'Not available').replace(/\.?$/, '.'))}</div>`}
       <h3>AI explanation</h3>${i.ai_explanation ? `<div class="form" style="margin-top:0"><div class="note" style="color:#92400e">${esc(i.ai_explanation.label)} · ${esc(i.ai_explanation.model)} · ${esc(fmt(i.ai_explanation.at))}</div>
           <div style="white-space:pre-wrap;font-size:12.5px">${esc(i.ai_explanation.text)}</div><div class="note" style="margin-top:6px">Based on: ${esc((i.ai_explanation.inputs || []).join(', '))}</div>
           ${unresolved && Date.now() - new Date(i.ai_explanation.at).getTime() > 3600e3 ? '<button class="ghost" data-act="explain">Explain again with the current evidence</button>' : ''}</div>`

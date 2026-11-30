@@ -30,7 +30,7 @@ import boto3
 import psycopg2
 from psycopg2.extras import Json
 
-from collectors.aws.scanner.tenant_auth import authenticate, guard
+from collectors.aws.scanner.tenant_auth import SECURITY_PATH_DENIED, authenticate, guard, may_view_security_paths
 from collectors.aws.scanner import security_agents_engine as E
 
 logger = logging.getLogger(__name__)
@@ -1013,6 +1013,13 @@ def handle(event, conn):
     if denied:
         return _resp(denied[0], {"error": denied[1]})
     actor = authenticate(event) or "unknown"
+    # Security Agents is about attack paths, detections and incidents: only roles allowed to see security paths.
+    with conn.cursor() as cur:
+        allowed = may_view_security_paths(cur, actor, account)
+    if method == "GET" and qs.get("view") == "access":
+        return _resp(200, {"security_paths": allowed})
+    if not allowed:
+        return _resp(403, {"error": SECURITY_PATH_DENIED, "code": "security_role_required"})
     try:
         with conn.cursor() as cur:
             cur.execute("""UPDATE sa_work_items SET state = 'reopened', state_reason = 'Risk acceptance expired'

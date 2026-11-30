@@ -14,6 +14,8 @@ Run from the repo root:
     .venv-test/Scripts/python.exe -I -m pytest backend/tests -v
 """
 import json
+
+import pytest
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -58,15 +60,17 @@ class TestDatabaseTeamMethods:
         db, mock_conn = self._make_db()
         cur = mock_conn.cursor.return_value.__enter__.return_value
         cur.fetchall.return_value = [
-            ("u1", "a@x.com", "Alice", "admin", "active", "2026-01-01"),
-            ("u2", "b@x.com", "Bob",   "viewer", "active", "2026-01-02"),
+            ("u1", "a@x.com", "Alice Jansen", "admin", "active", "2026-01-01", "Alice", "Jansen"),
+            ("u2", "b@x.com", None,           "viewer", "active", "2026-01-02", None, None),
         ]
 
         members = db.get_organization_members("org1")
 
         assert len(members) == 2
         assert members[0]["email"] == "a@x.com"
+        assert members[0]["first_name"] == "Alice" and members[0]["last_name"] == "Jansen"
         assert members[1]["role"] == "viewer"
+        assert members[1]["first_name"] is None, "a member without a name yet is listed, not left out"
 
     def test_create_team_invite_returns_id_and_commits(self):
         db, mock_conn = self._make_db()
@@ -110,7 +114,7 @@ class TestDatabaseTeamMethods:
     def test_accept_pending_invite_moves_user_and_marks_accepted(self):
         db, mock_conn = self._make_db()
         cur = mock_conn.cursor.return_value.__enter__.return_value
-        cur.fetchone.return_value = ("invite-1", "org-target", "security")
+        cur.fetchone.return_value = ("invite-1", "org-target", "security", None, None)
 
         result = db.accept_pending_invite("user-1", "new@x.com")
 
@@ -547,8 +551,8 @@ class TestHandleUnshareResource:
 
 
 class TestHandleInviteMember:
-    def _event(self, email="new@x.com", role="viewer"):
-        return {"body": json.dumps({"email": email, "role": role})}
+    def _event(self, email="new@x.com", role="viewer", first_name="Nina", last_name="Nieuw"):
+        return {"body": json.dumps({"email": email, "role": role, "first_name": first_name, "last_name": last_name})}
 
     def test_only_admin_can_invite(self):
         import api.team_handler as th
@@ -574,6 +578,33 @@ class TestHandleInviteMember:
             resp = th.handle_invite_member(self._event(role="superuser"), db)
         assert resp["statusCode"] == 400
 
+    @pytest.mark.parametrize("first,last,why", [
+        ("", "Nieuw", "First name is required"),
+        ("Nina", "   ", "Last name is required"),
+        ("<b>Nina</b>", "Nieuw", "First name must be"),
+        ("Nina", "1234", "Last name must be"),
+        ("N" * 101, "Nieuw", "First name must be"),
+    ])
+    def test_invite_requires_a_real_first_and_last_name(self, first, last, why):
+        import api.team_handler as th
+        db = MagicMock()
+        db.get_user_by_email.return_value = ADMIN
+        with patch.object(th, "_get_authenticated_email", return_value=ADMIN["email"]):
+            resp = th.handle_invite_member(self._event(first_name=first, last_name=last), db)
+        assert resp["statusCode"] == 400 and why in json.loads(resp["body"])["error"]
+        db.create_team_invite.assert_not_called()
+
+    def test_invite_names_are_trimmed_and_spaces_collapsed(self):
+        import api.team_handler as th
+        db = MagicMock()
+        db.get_user_by_email.return_value = ADMIN
+        db.create_team_invite.return_value = "invite-9"
+        with patch.object(th, "_get_authenticated_email", return_value=ADMIN["email"]):
+            resp = th.handle_invite_member(self._event(first_name="  Anne  Marie ", last_name=" van  Dijk"), db)
+        assert resp["statusCode"] == 201
+        kw = db.create_team_invite.call_args.kwargs
+        assert kw["first_name"] == "Anne Marie" and kw["last_name"] == "van Dijk"
+
     def test_duplicate_invite_returns_409(self):
         import api.team_handler as th
         db = MagicMock()
@@ -594,6 +625,7 @@ class TestHandleInviteMember:
         # email/role normalized to lowercase before hitting the DB layer
         db.create_team_invite.assert_called_once_with(
             organization_id="org1", email="new@x.com", role="viewer", invited_by="u1",
+            first_name="Nina", last_name="Nieuw",
         )
         db.log_audit_event.assert_called_once_with(
             organization_id="org1", actor_user_id="u1",

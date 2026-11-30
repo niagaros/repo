@@ -31,7 +31,7 @@ td{padding:8px 6px;border-bottom:1px solid #f6f6f6}
 </style>
 </head>
 <body>
-<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-ent">Enterprise</a></header>
+<header>🛡 Niagaros <a id="nav-dash">Dashboard</a><a id="nav-ent">Enterprise</a><a id="nav-mkt">Marketplace</a></header>
 <main>
   <h1>Integrations</h1>
   <div class="sub">Turn findings into tickets in <b>Jira Cloud</b> or <b>Monday.com</b> and keep their status in sync: when the ticket is done, the finding is closed in Niagaros. Your API token is checked against the provider first and then stored in AWS Secrets Manager — it is never shown again and never kept in the database.</div>
@@ -51,6 +51,7 @@ const toast = m => { const t = document.getElementById('toast'); t.textContent =
 const q = () => accountId ? '?account_id=' + encodeURIComponent(accountId) : '';
 document.getElementById('nav-dash').onclick = () => location.href = 'niagaros-dashboard.html' + q();
 document.getElementById('nav-ent').onclick = () => location.href = 'enterprise.html' + q();
+document.getElementById('nav-mkt').onclick = () => location.href = 'marketplace.html' + q();
 const prov = document.getElementById('prov');
 function syncForm(){
   const j = prov.value === 'jira';

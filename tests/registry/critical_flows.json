@@ -769,6 +769,76 @@
         "frontend/public/ask-ai.js",
         "frontend/public/ask-ai-demo.html"
       ]
+    },
+    {
+      "id": "E2E-PERM-003",
+      "name": "Security paths (attack paths, escalation paths, Security Agents) only for organization admins and the Security role; viewers keep the rest",
+      "domain": "Security",
+      "severity": "P0",
+      "owner": "Security Engineering",
+      "frequency": "Every PR",
+      "environment": "production-safe (dedicated test users)",
+      "dependencies": [
+        "API Gateway",
+        "Cognito",
+        "PostgreSQL"
+      ],
+      "exists": true,
+      "paths": [
+        "backend/src/collectors/aws/scanner/tenant_auth.py",
+        "backend/src/collectors/aws/scanner/security_agents_handler.py",
+        "backend/src/collectors/aws/scanner/ciem_handler.py",
+        "backend/src/collectors/aws/scanner/critical_issues_handler.py",
+        "backend/src/collectors/aws/scanner/enterprise_handler.py",
+        "backend/migrations/044_security_role_and_names.sql",
+        "frontend/public/nav.js",
+        "frontend/public/ciem.html",
+        "frontend/public/critical_issues.html"
+      ]
+    },
+    {
+      "id": "E2E-PEOPLE-001",
+      "name": "First and last name required for every person: invite (team and enterprise), profile, asked after sign-in",
+      "domain": "Identity",
+      "severity": "P1",
+      "owner": "Product Engineering",
+      "frequency": "Every PR",
+      "environment": "production-safe (dedicated test users)",
+      "dependencies": [
+        "API Gateway",
+        "Cognito",
+        "PostgreSQL"
+      ],
+      "exists": true,
+      "paths": [
+        "backend/src/api/profile_handler.py",
+        "backend/src/api/team_handler.py",
+        "backend/src/config/database.py",
+        "backend/src/collectors/aws/scanner/enterprise_handler.py",
+        "backend/migrations/044_security_role_and_names.sql",
+        "frontend/src/auth/NameStep.tsx",
+        "frontend/src/settings/PersonalData.tsx",
+        "frontend/src/settings/Team.tsx",
+        "frontend/public/enterprise.html",
+        "frontend/public/nav.js"
+      ]
+    },
+    {
+      "id": "E2E-NAV-001",
+      "name": "Navigation: one shared menu on every page (Compliance > Customer Trust, Risk Management, Marketplace, AI Inventory under Inventory); unbuilt items marked Soon",
+      "domain": "Platform",
+      "severity": "P2",
+      "owner": "Product Engineering",
+      "frequency": "Every PR",
+      "environment": "local browser, APIs mocked",
+      "dependencies": [
+        "Browser"
+      ],
+      "exists": true,
+      "paths": [
+        "frontend/public/nav.js",
+        "frontend/public/niagaros-dashboard.html"
+      ]
     }
   ]
 }

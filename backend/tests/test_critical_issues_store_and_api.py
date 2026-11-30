@@ -20,9 +20,10 @@ psycopg2 = pytest.importorskip("psycopg2")
 DSN = os.environ.get("NIAGAROS_PGTEST_DSN", "")
 pytestmark = pytest.mark.skipif(not DSN, reason="blocked: set NIAGAROS_PGTEST_DSN to a throwaway PostgreSQL")
 
-SCHEMA = ["tests/fixtures/ciem_schema.sql", "tests/fixtures/ai_inventory_schema.sql",
+SCHEMA = ["tests/fixtures/ciem_schema.sql", "tests/fixtures/base_schema.sql", "migrations/002_organizations_and_team.sql",
+          "tests/fixtures/ai_inventory_schema.sql",
           "tests/fixtures/security_agents_schema.sql", "migrations/024_security_audit_log.sql",
-          "migrations/026_enterprise.sql", "migrations/032_ciem.sql", "migrations/033_ai_inventory.sql",
+          "migrations/026_enterprise.sql", "migrations/044_security_role_and_names.sql", "migrations/032_ciem.sql", "migrations/033_ai_inventory.sql",
           "migrations/037_critical_issues.sql", "migrations/037_critical_issues.sql",  # twice: must be re-runnable
           "migrations/041_critical_issues_extras.sql", "migrations/041_critical_issues_extras.sql"]
 NOW = datetime.now(timezone.utc)
@@ -371,3 +372,55 @@ def test_extras_paths_ticket_ai_audit_and_source_deadline(conn, world):
     assert ci["due_date"] == str(date.today() + timedelta(days=3))
     s, d = call(conn, "owner@a.test", qs={"cloud_account_id": acct, "view": "issue", "issue_id": ci["id"]})
     assert d["attack_paths"]["scope"] == "this identity" and any(p["title"] == "Can assume another role" for p in d["attack_paths"]["paths"])
+
+
+def test_attack_paths_are_only_shown_to_roles_that_may_see_security_paths(conn, world):
+    """Stefan, 25 Nov 2026: attack paths are not for everyone who can open the account; organization admins and the
+    Security role see them, a viewer still sees the issue itself but not the path."""
+    _, items = call(conn, "owner@a.test", qs={"cloud_account_id": world["a"], "view": "issues"})
+    iid = items["issues"][0]["id"]
+    s, viewer = call(conn, "viewer@a.test", qs={"cloud_account_id": world["a"], "view": "issue", "issue_id": iid})
+    assert s == 200, viewer
+    assert viewer["issue"]["id"] == iid, "the viewer keeps access to the issue itself"
+    assert viewer["attack_paths"]["restricted"] is True and viewer["attack_paths"]["available"] is False
+    assert "Security role" in viewer["attack_paths"]["reason"]
+    for who in ("owner@a.test", "admin2@a.test"):
+        s, d = call(conn, who, qs={"cloud_account_id": world["a"], "view": "issue", "issue_id": iid})
+        assert s == 200 and not d["attack_paths"].get("restricted"), who
+
+
+def test_an_escalation_path_issue_keeps_its_path_from_roles_without_path_access(conn, world):
+    """A critical CIEM escalation-path finding IS the path: its evidence, AI explanation and ticket text are only for
+    roles that may see security paths. A business-unit admin can change things but must not get the path this way."""
+    a = world["a"]
+    with conn.cursor() as cur:
+        cur.execute("SELECT organization_id FROM org_members WHERE email = 'admin2@a.test'")
+        org = cur.fetchone()[0]
+        cur.execute("SELECT id FROM business_units WHERE organization_id = %s", (org,))
+        bu = cur.fetchone()[0]
+        cur.execute("INSERT INTO org_members (organization_id, email, role, business_unit_id) VALUES (%s, 'bua@a.test', 'bu_admin', %s)", (org, bu))
+        cur.execute("""INSERT INTO ciem_findings (cloud_account_id, fingerprint, rule, category, severity, title, identity_arn, details, recommendation)
+                       VALUES (%s, 'crit-esc', 'escalation_paths', 'privilege_escalation', 'critical', 'Potential privilege escalation: PassRole (eve)',
+                               'arn:aws:iam::111122223333:user/eve', %s, %s) RETURNING id""",
+                    (a, json.dumps({"path": {"how": "SECRET-PATH-STEPS", "required_permissions": ["iam:PassRole"]}}),
+                     json.dumps({"current": "Grants iam:PassRole", "proposed": "Remove it", "reason": "SECRET-PATH-STEPS"})))
+    conn.commit()
+    _, items = call(conn, "owner@a.test", qs={"cloud_account_id": a, "view": "issues"})
+    iid = next(i["id"] for i in items["issues"] if i["source"] == "ciem_findings" and "eve" in i["title"])
+    with conn.cursor() as cur:
+        cur.execute("UPDATE critical_issues SET ai_explanation = %s WHERE id = %s",
+                    (json.dumps({"text": "SECRET-PATH-STEPS explained", "at": "2026-11-30T10:00:00+00:00"}), iid))
+    conn.commit()
+    for who in ("viewer@a.test", "bua@a.test"):
+        for qs in ({"view": "issue", "issue_id": iid}, {"view": "issues"}, {"view": "export", "format": "json"}):
+            s, d = call(conn, who, qs={"cloud_account_id": a, **qs})
+            assert s == 200 and "SECRET-PATH-STEPS" not in json.dumps(d, default=str), (who, qs)
+    for action in ("explain", "create_ticket"):
+        s, d = call(conn, "bua@a.test", "POST", body={"cloud_account_id": a, "action": action, "issue_id": iid})
+        assert s == 403 and d["code"] == "security_role_required", action
+    s, d = call(conn, "owner@a.test", qs={"cloud_account_id": a, "view": "issue", "issue_id": iid})
+    assert "SECRET-PATH-STEPS" in json.dumps(d, default=str), "the owner sees the path"
+    # Other issues stay fully usable for a business-unit admin.
+    other = next(i["id"] for i in items["issues"] if i["id"] != iid)
+    s, d = call(conn, "bua@a.test", "POST", body={"cloud_account_id": a, "action": "create_ticket", "issue_id": other})
+    assert s != 403 or d.get("code") != "security_role_required"

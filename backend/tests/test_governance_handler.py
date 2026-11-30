@@ -37,6 +37,7 @@ SCHEMA_FILES = [
     BACKEND / "migrations" / "003_role_changes_audit_log.sql",
     BACKEND / "migrations" / "004_mfa_policy.sql",
     BACKEND / "migrations" / "030_onboarding_step_completions.sql",  # governance records completed onboarding steps
+    BACKEND / "migrations" / "044_security_role_and_names.sql",  # first/last name on invites and profiles
     BACKEND / "migrations" / "031_compliance_governance_training.sql",
 ]
 

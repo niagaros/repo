@@ -360,6 +360,13 @@ def page(browser):
     ctx = browser.new_context()
     ctx.route("**/fonts.googleapis.com/**", lambda r: r.abort())
     ctx.route("**/fonts.gstatic.com/**", lambda r: r.abort())
+    # Every page with the shared menu (nav.js) asks whether security paths may be shown and whether the person still has
+    # to enter a name. Tests that care register their own page routes, which take precedence over these defaults.
+    cors = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Content-Type, Authorization"}
+    ctx.route("**/default/security-agents?view=access*",
+              lambda r: r.fulfill(status=200, headers=cors, content_type="application/json", body='{"security_paths": true}'))
+    ctx.route("**/default/profile",
+              lambda r: r.fulfill(status=200, headers=cors, content_type="application/json", body='{"name_required": false}'))
     pg = ctx.new_page()
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))

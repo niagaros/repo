@@ -24,6 +24,8 @@ interface Member {
   id: string;
   email: string;
   full_name: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
   role: Role;
   status: "active" | "deactivated";
   created_at: string;
@@ -32,6 +34,8 @@ interface Member {
 interface Invite {
   id: string;
   email: string;
+  first_name?: string | null;
+  last_name?: string | null;
   role: Role;
   created_at: string;
 }
@@ -42,6 +46,12 @@ interface AuditEntry {
   created_at: string;
   actor_email: string | null;
   target_email: string | null;
+}
+
+// "First Last" when both names are known, otherwise the older full_name.
+function displayName(m: Member): string {
+  if (m.first_name && m.last_name) return `${m.first_name} ${m.last_name}`;
+  return (m.full_name || "").trim();
 }
 
 // Turns e.g. "role_changed" into "role changed" for display.
@@ -68,6 +78,9 @@ export default function Team() {
   const [members, setMembers]     = useState<Member[]>([]);
   const [invites, setInvites]     = useState<Invite[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
+  // First and last name are required when inviting someone (also enforced by the API).
+  const [inviteFirst, setInviteFirst] = useState("");
+  const [inviteLast, setInviteLast]   = useState("");
   const [inviteRole, setInviteRole]   = useState<Role>("viewer");
   const [submitting, setSubmitting]   = useState(false);
   const [formError, setFormError]     = useState("");
@@ -193,6 +206,10 @@ export default function Team() {
 
   const submitInvite = async () => {
     setFormError("");
+    if (!inviteFirst.trim() || !inviteLast.trim()) {
+      setFormError("Enter the first and last name of the person you invite.");
+      return;
+    }
     if (!inviteEmail.trim() || !inviteEmail.includes("@")) {
       setFormError("Enter a valid email address.");
       return;
@@ -202,7 +219,8 @@ export default function Team() {
       const resp = await fetch(`${getApiBase()}/team/invite`, {
         method: "POST",
         headers: { ...authHeader(), "Content-Type": "application/json" },
-        body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
+        body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole,
+                               first_name: inviteFirst.trim(), last_name: inviteLast.trim() }),
       });
       const data = await resp.json();
       if (!resp.ok) {
@@ -210,6 +228,8 @@ export default function Team() {
         return;
       }
       setInviteEmail("");
+      setInviteFirst("");
+      setInviteLast("");
       setInviteRole("viewer");
       await load();
     } catch {
@@ -274,6 +294,18 @@ export default function Team() {
         <div style={cardStyle}>
           <div style={{ color: "#f1f5f9", fontWeight: 700, fontSize: 14, marginBottom: 14 }}>Invite a team member</div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <label htmlFor="inv-first" style={{ display: "block", fontSize: 11, color: "#6b7280", marginBottom: 5 }}>First name *</label>
+              <input id="inv-first" value={inviteFirst} onChange={e => setInviteFirst(e.target.value)} placeholder="Jane"
+                required aria-required="true" maxLength={100} autoComplete="off"
+                style={{ width: "100%", background: "#0d1017", border: "1px solid #1e2433", borderRadius: 8, padding: "9px 12px", color: "#e2e8f0", fontSize: 13 }} />
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <label htmlFor="inv-last" style={{ display: "block", fontSize: 11, color: "#6b7280", marginBottom: 5 }}>Last name *</label>
+              <input id="inv-last" value={inviteLast} onChange={e => setInviteLast(e.target.value)} placeholder="Doe"
+                required aria-required="true" maxLength={100} autoComplete="off"
+                style={{ width: "100%", background: "#0d1017", border: "1px solid #1e2433", borderRadius: 8, padding: "9px 12px", color: "#e2e8f0", fontSize: 13 }} />
+            </div>
             <div style={{ flex: 1, minWidth: 220 }}>
               <label style={{ display: "block", fontSize: 11, color: "#6b7280", marginBottom: 5 }}>Email</label>
               <input
@@ -337,7 +369,9 @@ export default function Team() {
           <div style={{ color: "#f1f5f9", fontWeight: 700, fontSize: 14, marginBottom: 14 }}>Pending invites</div>
           {invites.map(inv => (
             <div key={inv.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderTop: "1px solid #1a2030" }}>
-              <span style={{ flex: 1, color: "#e2e8f0", fontSize: 13 }}>{inv.email}</span>
+              <span style={{ flex: 1, color: "#e2e8f0", fontSize: 13 }}>
+                {inv.first_name && inv.last_name ? <>{inv.first_name} {inv.last_name} <span style={{ color: "#4e627a", fontSize: 11.5 }}>· {inv.email}</span></> : inv.email}
+              </span>
               <span style={badgeStyle("#fbbf24", "rgba(251,191,36,0.12)")}>{inv.role}</span>
               <span style={badgeStyle("#9ca3af", "#1a2030")}>pending</span>
               <button
@@ -357,8 +391,10 @@ export default function Team() {
         {members.map(m => (
           <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 0", borderTop: "1px solid #1a2030" }}>
             <div style={{ flex: 1 }}>
-              <div style={{ color: "#e2e8f0", fontSize: 13, fontWeight: 500 }}>{m.full_name || m.email}</div>
-              {m.full_name && <div style={{ color: "#4e627a", fontSize: 11.5 }}>{m.email}</div>}
+              <div style={{ color: "#e2e8f0", fontSize: 13, fontWeight: 500 }}>{displayName(m) || m.email}</div>
+              {displayName(m)
+                ? <div style={{ color: "#4e627a", fontSize: 11.5 }}>{m.email}</div>
+                : <div style={{ color: "#fbbf24", fontSize: 11.5 }}>No name yet: asked at their next sign-in</div>}
             </div>
             {/* Changing a role and deactivating are admin-only, the same as
                 inviting, the MFA policy and sharing. The backend refuses both

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 import boto3
 
@@ -13,6 +14,19 @@ logger = logging.getLogger(__name__)
 # Compliance, Viewer. Anything beyond these four (custom roles, permission
 # inheritance, ...) is explicitly out of scope for this first pass.
 VALID_ROLES = {"admin", "security", "compliance", "viewer"}
+
+# First and last name are required for every person (invite, profile), so people can be listed by name.
+_NAME_BAD = re.compile(r"[<>\x00-\x1f\x7f]")
+
+
+def clean_name(value, label):
+    """A first or last name as typed: trimmed, 1-100 characters, at least one letter, no markup."""
+    v = " ".join(str(value or "").split())
+    if not v:
+        return None, f"{label} is required"
+    if len(v) > 100 or _NAME_BAD.search(v) or not any(ch.isalpha() for ch in v):
+        return None, f"{label} must be 1-100 characters and contain letters"
+    return v, None
 
 
 def _response(status: int, body: dict) -> dict:
@@ -90,10 +104,14 @@ def handle_list_team(event: dict, db: Database) -> dict:
     members = db.get_organization_members(caller["organization_id"])
     invites = db.list_pending_invites(caller["organization_id"])
     org     = db.get_organization(caller["organization_id"])
+    names   = db.get_user_names(caller["email"])
     return _response(200, {
         "members": members,
         "pending_invites": invites,
         "mfa_required": org["mfa_required"] if org else False,
+        # Who is asking: the app uses this to ask for a missing first/last name after sign-in.
+        "me": {"email": caller["email"], "role": caller["role"], **names,
+               "name_required": not (names["first_name"] and names["last_name"])},
     })
 
 
@@ -140,11 +158,18 @@ def handle_invite_member(event: dict, db: Database) -> dict:
         return _response(400, {"error": "a valid email is required"})
     if role not in VALID_ROLES:
         return _response(400, {"error": f"role must be one of {sorted(VALID_ROLES)}"})
+    first_name, problem = clean_name(body.get("first_name"), "First name")
+    if problem:
+        return _response(400, {"error": problem})
+    last_name, problem = clean_name(body.get("last_name"), "Last name")
+    if problem:
+        return _response(400, {"error": problem})
 
     try:
         invite_id = db.create_team_invite(
             organization_id=caller["organization_id"],
             email=email, role=role, invited_by=caller["id"],
+            first_name=first_name, last_name=last_name,
         )
     except Exception as e:
         # Covers the UNIQUE (organization_id, email) constraint — psycopg2's
@@ -159,7 +184,8 @@ def handle_invite_member(event: dict, db: Database) -> dict:
         action="invite_created", details={"email": email, "role": role},
     )
     logger.info(f"Team invite created: {invite_id} for {email} by {caller['email']}")
-    return _response(201, {"invite_id": invite_id, "email": email, "role": role})
+    return _response(201, {"invite_id": invite_id, "email": email, "role": role,
+                           "first_name": first_name, "last_name": last_name})
 
 
 def handle_accept_invite(event: dict, db: Database) -> dict:

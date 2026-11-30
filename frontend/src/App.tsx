@@ -5,6 +5,7 @@ import "@aws-amplify/ui-react/styles.css";
 import "./App.css";
 import AwsConnectWizard, { S } from "./settings/shared/AwsConnectWizard";
 import { redirectToMfaSetupIfRequired } from "./mfa/enforceMfaPolicy";
+import NameStep, { fetchNameStatus, ProfileName } from "./auth/NameStep";
 import {
   acceptPendingInvite,
   redirectAuditorToPortal,
@@ -201,6 +202,7 @@ function isPasskeyDomain(): boolean {
 type AppState =
   | { kind: "loading" }
   | { kind: "onboarding" }
+  | { kind: "name"; initial: ProfileName }
   | { kind: "dashboard"; accountId: string }
   | { kind: "error"; msg: string };
 
@@ -250,6 +252,9 @@ function AppContent() {
         await acceptPendingInvite(token);
         // Een auditor hoort in zijn portaal en niet in deze stroom.
         if (await redirectAuditorToPortal(token)) return;
+        // First and last name are required for everyone: ask once, before the dashboard or the AWS wizard.
+        const name = await fetchNameStatus(token);
+        if (name.required) { setAppState({ kind: "name", initial: name }); return; }
         // Back to the page that asked for a fresh sign-in (step-up on Privacy & Security, #291). Only own settings
         // paths are accepted, so this can never become an open redirect.
         const ret = sessionStorage.getItem("niagaros_return_to");
@@ -359,6 +364,9 @@ function AppContent() {
         </div>
       }
     />
+  );
+  if (appState.kind === "name") return (
+    <NameStep email={email} initial={appState.initial} onDone={checkAccount} onSignOut={signOut} />
   );
   if (appState.kind === "dashboard") return <DashboardView accountId={appState.accountId} />;
   return null;
