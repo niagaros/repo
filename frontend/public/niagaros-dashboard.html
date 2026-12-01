@@ -776,13 +776,13 @@ function getHashView(){
 }
 function show(v,el){
   document.querySelectorAll('.ni-item').forEach(n=>n.classList.remove('on'));
-  if(el) {
-    el.classList.add('on');
-    if(window.location.hash.slice(1)!==v) history.pushState(null, '', '#'+v);
-  } else if(NAV_IDS[v]){
-    const navEl = document.getElementById(NAV_IDS[v]);
-    if(navEl) navEl.classList.add('on');
-  }
+  const navEl = el || (NAV_IDS[v] && document.getElementById(NAV_IDS[v]));
+  if(el && window.location.hash.slice(1)!==v) history.pushState(null, '', '#'+v);
+  // The shared menu (nav.js) keeps exactly one item selected and opens the group around it.
+  if(window.NiagarosNav && window.NiagarosNav.select) {
+    document.querySelectorAll('#sb .di.on').forEach(n=>n.classList.remove('on'));
+    if(navEl) window.NiagarosNav.select(navEl);
+  } else if(navEl) navEl.classList.add('on');
   VIEWS.forEach(x=>{ const e=document.getElementById('v-'+x); if(e) e.hidden=x!==v; });
   document.getElementById('rp').hidden = v!=='dashboard';
   document.getElementById('tp-title').textContent = {

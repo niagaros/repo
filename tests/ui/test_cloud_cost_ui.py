@@ -18,7 +18,9 @@ XSS = '<img src=x onerror="window.__xss=1">'
 
 def _records():
     out = []
-    for i in range(1, 40):
+    # From today backwards: starting at yesterday left the current month empty on the 1st of a month, and then the
+    # fake overview below had no service to mark (IndexError) and the page waited forever.
+    for i in range(0, 40):
         d = (TODAY - timedelta(days=i)).isoformat()
         out.append({"day": d, "service": "Amazon Elastic Compute Cloud - Compute", "record_type": "Usage", "amount": 3.0,
                     "estimated": i < 3, "currency": "USD"})
