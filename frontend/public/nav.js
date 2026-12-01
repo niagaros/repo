@@ -4,7 +4,7 @@
  * were missing half the product). The structure follows the GitHub issues: Compliance > Customer Trust (#307),
  * Risk Management (#308), Integrations merged into Marketplace, AI Inventory directly below Inventory.
  *
- * - Items whose page is not built yet are shown as "Soon" and are not clickable (no placeholder pages, no fake data).
+ * - Only pages that exist are in the menu (no placeholders for what is not built yet).
  * - Security-path items (Security Agents, Security Graph) are only shown to roles that may see attack paths. This is
  *   convenience only: the API enforces the same rule (tenant_auth.may_view_security_paths).
  * - Ids the dashboard already uses (ni-dash, ni-issues, nav-count, drop-items, ...) are kept so its code keeps working.
@@ -14,20 +14,27 @@
   var API = 'https://hzf92ft6j7.execute-api.eu-west-1.amazonaws.com/default/';
   var DASH = 'niagaros-dashboard.html';
 
-  var FRAMEWORKS = [
-    ['cis_controls.html', 'CIS Controls v8.1', '#0d9488'], ['cis_benchmark.html', 'CIS Benchmark', '#3b82f6'],
-    ['iso27001.html', 'ISO 27001:2022', '#10b981'], ['nist_csf.html', 'NIST CSF v2.0', '#8b5cf6'],
-    ['gdpr.html', 'GDPR', '#f59e0b'], ['soc2.html', 'SOC 2', '#ec4899'], ['iso42001.html', 'ISO 42001:2023', '#06b6d4'],
-    ['iso27017.html', 'ISO 27017:2015', '#14b8a6'], ['aws_ftr.html', 'AWS FTR', '#ff9900'], ['mvsp.html', 'MVSP', '#a855f7'],
-    ['tisax.html', 'TISAX', '#f43f5e'], ['nis2.html', 'NIS2', '#14b8a6'], ['nist_800_53.html', 'NIST SP 800-53', '#a78bfa'],
-    ['hipaa.html', 'HIPAA', '#f87171'], ['pci_dss.html', 'PCI DSS', '#fbbf24'], ['c5.html', 'BSI C5', '#94a3b8'],
-    ['csa_ccm.html', 'CSA CCM 4.0', '#0ea5e9'], ['fedramp.html', 'FedRAMP Moderate', '#2563eb'],
-    ['hitrust.html', 'HITRUST CSF', '#22c55e'], ['dora.html', 'DORA', '#7c3aed'], ['cri_profile.html', 'CRI Profile', '#0891b2'],
-    ['nydfs.html', '23 NYCRR 500 (NYDFS)', '#be123c'], ['eu_ai_act.html', 'EU AI Act', '#d946ef'],
-    ['nist_ai_rmf.html', 'NIST AI RMF', '#eab308'], ['iso27701.html', 'ISO 27701', '#be185d'],
-    ['iso27018.html', 'ISO 27018', '#7e22ce'], ['sspa.html', 'Microsoft SSPA', '#4f46e5'],
-    ['nist_privacy.html', 'NIST Privacy Framework', '#0284c7'], ['custom_frameworks.html', 'Custom Frameworks', '#0284c7']
+  // The 28 frameworks in a few named families, so Compliance shows five short groups instead of one long list.
+  var FRAMEWORK_GROUPS = [
+    ['fw-sec', 'Security standards', [
+      ['iso27001.html', 'ISO 27001:2022', '#10b981'], ['nist_csf.html', 'NIST CSF v2.0', '#8b5cf6'],
+      ['nist_800_53.html', 'NIST SP 800-53', '#a78bfa'], ['cis_controls.html', 'CIS Controls v8.1', '#0d9488'],
+      ['cis_benchmark.html', 'CIS Benchmark', '#3b82f6'], ['soc2.html', 'SOC 2', '#ec4899'],
+      ['csa_ccm.html', 'CSA CCM 4.0', '#0ea5e9'], ['c5.html', 'BSI C5', '#94a3b8']]],
+    ['fw-priv', 'Privacy', [
+      ['gdpr.html', 'GDPR', '#f59e0b'], ['iso27701.html', 'ISO 27701', '#be185d'], ['iso27018.html', 'ISO 27018', '#7e22ce'],
+      ['nist_privacy.html', 'NIST Privacy Framework', '#0284c7'], ['sspa.html', 'Microsoft SSPA', '#4f46e5']]],
+    ['fw-ai', 'AI', [
+      ['iso42001.html', 'ISO 42001:2023', '#06b6d4'], ['eu_ai_act.html', 'EU AI Act', '#d946ef'], ['nist_ai_rmf.html', 'NIST AI RMF', '#eab308']]],
+    ['fw-cloud', 'Cloud & SaaS', [
+      ['iso27017.html', 'ISO 27017:2015', '#14b8a6'], ['aws_ftr.html', 'AWS FTR', '#ff9900'], ['mvsp.html', 'MVSP', '#a855f7'],
+      ['fedramp.html', 'FedRAMP Moderate', '#2563eb']]],
+    ['fw-sector', 'Sector & region', [
+      ['nis2.html', 'NIS2', '#14b8a6'], ['dora.html', 'DORA', '#7c3aed'], ['tisax.html', 'TISAX', '#f43f5e'],
+      ['hipaa.html', 'HIPAA', '#f87171'], ['hitrust.html', 'HITRUST CSF', '#22c55e'], ['pci_dss.html', 'PCI DSS', '#fbbf24'],
+      ['cri_profile.html', 'CRI Profile', '#0891b2'], ['nydfs.html', '23 NYCRR 500 (NYDFS)', '#be123c']]]
   ];
+  function fwPage(f) { return { kind: 'page', page: f[0], t: f[1], dot: f[2] }; }
 
   // kind: view (dashboard view), page (html page), soon (not built yet), group (named, collapsible), sub (collapsible
   // group inside a group). Everything except the Dashboard sits in a named group, so the menu stays short: open a
@@ -39,33 +46,22 @@
       { kind: 'page', page: 'ai_inventory.html', t: 'AI Inventory', dot: '#8b5cf6' },
       { kind: 'view', view: 'issues', id: 'ni-issues', t: 'Issues', badge: 'nav-count', dot: '#f59e0b' },
       { kind: 'page', page: 'critical_issues.html', t: 'Zero Critical Issues', dot: '#ef4444' },
-      { kind: 'page', page: 'ciem.html', t: 'Cloud Entitlements', dot: '#0ea5e9' },
+      { kind: 'page', page: 'ciem.html', t: 'Cloud Entitlements (CIEM)', dot: '#0ea5e9' },
       { kind: 'view', view: 'graph', id: 'ni-graph', t: 'Security Graph', dot: '#14b8a6', security: true },
       { kind: 'page', page: 'security_agents.html', t: 'Security Agents', dot: '#a855f7', security: true },
       { kind: 'view', view: 'policies', id: 'ni-pol', t: 'Policies', dot: '#64748b' }
     ] },
     { kind: 'group', id: 'ni-comp', items: 'drop-items', arrow: 'drop-arrow', ico: '✓', t: 'Compliance', children: [
-      { kind: 'sub', id: 'sub-fw', t: 'Frameworks', children: [].concat(
-        [{ kind: 'view', view: 'heatmap', id: 'ni-heatmap', t: 'Cross-Compliance Heatmap', dot: '#ef4444' }],
-        FRAMEWORKS.map(function (f) { return { kind: 'page', page: f[0], t: f[1], dot: f[2] }; })) },
+      { kind: 'view', view: 'heatmap', id: 'ni-heatmap', t: 'Cross-Compliance Heatmap', dot: '#ef4444' }].concat(
+      FRAMEWORK_GROUPS.map(function (g) { return { kind: 'sub', id: g[0], t: g[1], children: g[2].map(fwPage) }; }),
+      [{ kind: 'page', page: 'custom_frameworks.html', t: 'Custom Frameworks', dot: '#0284c7' },
       { kind: 'sub', id: 'sub-trust', t: 'Customer Trust', children: [
-        { kind: 'soon', t: 'Overview' },
         { kind: 'page', page: 'trust_center.html', t: 'Trust Center', dot: '#6366f1' },
         { kind: 'page', page: 'questionnaire_automation.html', t: 'Questionnaires', dot: '#6366f1' },
-        { kind: 'soon', t: 'Customer Commitments' },
-        { kind: 'soon', t: 'Accounts' },
-        { kind: 'soon', t: 'Knowledge Center' },
-        { kind: 'soon', t: 'Settings' }
       ] },
       { kind: 'page', page: 'audit_management.html', t: 'Audit Management', dot: '#64748b' }
-    ] },
+    ]) },
     { kind: 'group', id: 'ni-risk', items: 'risk-items', arrow: 'risk-arrow', ico: '⚖', t: 'Risk Management', children: [
-      { kind: 'soon', t: 'Overview' },
-      { kind: 'soon', t: 'Enterprise Risk Management' },
-      { kind: 'soon', t: 'Risk Register' },
-      { kind: 'soon', t: 'Monitoring' },
-      { kind: 'soon', t: 'Risk Mitigation Planning' },
-      { kind: 'soon', t: 'Risk Reporting' },
       { kind: 'page', page: 'tprm.html', t: 'Third-Party Risk', dot: '#22c55e' }
     ] },
     { kind: 'group', id: 'ni-cost', items: 'cost-items', arrow: 'cost-arrow', ico: '📊', t: 'Cost & Reporting', children: [
@@ -79,7 +75,6 @@
       { kind: 'page', page: 'marketplace.html', t: 'Marketplace', dot: '#a855f7' },
       { kind: 'page', page: '/settings/team', t: 'Team & roles', dot: '#ef4444', noAccount: true },
       { kind: 'page', page: 'enterprise.html', t: 'Enterprise & Security role', dot: '#0ea5e9' },
-      { kind: 'soon', t: 'IAM Analysis' },
       { kind: 'page', page: 'test_dashboard.html', t: 'Automated Testing', dot: '#64748b', noAccount: true },
       { kind: 'page', page: 'status.html', t: 'System Status', dot: '#22c55e', noAccount: true }
     ] }
@@ -147,18 +142,8 @@
     return false;
   }
 
-  // Groups someone opened stay open on the next page (this browser only; nothing depends on it).
-  function savedOpen() {
-    try { return JSON.parse(localStorage.getItem('nx-open-groups') || '[]'); } catch (e) { return []; }
-  }
-  function saveOpen(key, open) {
-    try {
-      var list = savedOpen().filter(function (x) { return x !== key; });
-      if (open) list.push(key);
-      localStorage.setItem('nx-open-groups', JSON.stringify(list));
-    } catch (e) { /* storage blocked: fine */ }
-  }
-  function isOpen(item) { return isActive(item) || savedOpen().indexOf(item.id) >= 0; }
+  // Only the group of the page you are on is open; everything else starts closed.
+  function isOpen(item) { return isActive(item); }
 
   function attrs(item) {
     var a = '';
@@ -211,6 +196,13 @@
     head.setAttribute('aria-expanded', String(open));
   }
 
+  // Accordion: opening a group closes the other groups on the same level, so never everything is open at once.
+  function closeSiblings(head) {
+    Array.prototype.forEach.call(head.parentElement.children, function (sib) {
+      if (sib !== head && sib.hasAttribute('data-group') && sib.getAttribute('aria-expanded') === 'true') setOpen(sib, false);
+    });
+  }
+
   function toggleGroup(head) {
     var items = document.getElementById(head.getAttribute('data-group'));
     if (!items) return;
@@ -218,8 +210,8 @@
     // In the collapsed (icons only) sidebar a group cannot roll out, so opening one expands the sidebar first.
     var sb = document.getElementById('sb');
     if (sb && sb.classList.contains('col')) { sb.classList.remove('col'); open = true; }
+    if (open) closeSiblings(head);
     setOpen(head, open);
-    saveOpen(head.getAttribute('data-key'), open);
   }
 
   // Marks the item for a dashboard view as the selected one and opens the groups around it. The dashboard calls this
@@ -233,6 +225,7 @@
       if (c.classList.contains('drop-items')) {
         var head = nav.querySelector('[data-group="' + c.id + '"]');
         if (head) {
+          closeSiblings(head);
           setOpen(head, true);
           if (head.classList.contains('ni-item')) head.classList.add('on');   // the named group of the selected item
         }

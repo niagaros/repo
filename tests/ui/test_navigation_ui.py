@@ -1,10 +1,20 @@
 """The shared sidebar menu (frontend/public/nav.js) in a real browser: structure from GitHub issues #307 and #308 and
 Stefan's notes of 25 Nov 2026, items that are not built yet, security-path items per role, and the name check."""
+from pathlib import Path
+
 import pytest
 
 from ui_support import ACCOUNT, CORS
 
 pytestmark = [pytest.mark.flow("E2E-NAV-001"), pytest.mark.severity("P2")]
+
+
+SITE_DIR = Path(__file__).resolve().parents[2] / "frontend" / "public"
+FRAMEWORK_PAGES = {"cis_controls.html", "cis_benchmark.html", "iso27001.html", "nist_csf.html", "gdpr.html", "soc2.html",
+                   "iso42001.html", "iso27017.html", "aws_ftr.html", "mvsp.html", "tisax.html", "nis2.html", "nist_800_53.html",
+                   "hipaa.html", "pci_dss.html", "c5.html", "csa_ccm.html", "fedramp.html", "hitrust.html", "dora.html",
+                   "cri_profile.html", "nydfs.html", "eu_ai_act.html", "nist_ai_rmf.html", "iso27701.html", "iso27018.html",
+                   "sspa.html", "nist_privacy.html"}
 
 
 def _access(page, allowed):
@@ -17,7 +27,16 @@ def _labels(page, selector):
     return [t.strip() for t in page.locator(selector).all_inner_texts()]
 
 
+def _no_real_api(page):
+    """Every API call the page makes is answered locally. Registered first, so the specific routes below win; without
+    it a framework page's own data request could reach the real API, get 401 and send the page to "/" (flaky)."""
+    page.route("**/*.amazonaws.com/default/**", lambda r: r.fulfill(status=200, headers=CORS, content_type="application/json", body="{}"))
+    page.route("**/default/profile", lambda r: r.fulfill(status=200, headers=CORS, content_type="application/json",
+                                                      body='{"name_required": false}'))
+
+
 def _open(page, site, path="iso27001.html", allowed=True):
+    _no_real_api(page)
     _access(page, allowed)
     page.route("**/default/get-dashboard-data**", lambda r: r.fulfill(status=200, headers=CORS, content_type="application/json",
                                                                          body='{"accounts": [], "findings": []}'))
@@ -33,7 +52,7 @@ def test_menu_is_a_few_named_groups(page, site):
     assert top == ["Dashboard", "Cloud Security", "Compliance", "Risk Management", "Cost & Reporting", "Platform"]
     cloud = _labels(page, "#cloud-items > .di .nx-t")
     assert cloud.index("AI Inventory") == cloud.index("Inventory") + 1, "AI Inventory sits directly below Inventory"
-    for name in ("Issues", "Zero Critical Issues", "Cloud Entitlements", "Policies"):
+    for name in ("Issues", "Zero Critical Issues", "Cloud Entitlements (CIEM)", "Policies"):
         assert name in cloud, name
     platform = _labels(page, "#plat-items > .di .nx-t")
     assert "Marketplace" in platform and "Integrations" not in platform, "Integrations and Marketplace are one item"
@@ -43,50 +62,51 @@ def test_menu_is_a_few_named_groups(page, site):
     assert {"Cloud Cost", "Calculators", "Reports", "Projects"} <= set(_labels(page, "#cost-items > .di .nx-t"))
     # Compliance (#307): Frameworks and Customer Trust are groups of their own inside Compliance.
     comp = _labels(page, "#drop-items > .di .nx-t")
-    assert comp == ["Frameworks", "Customer Trust", "Audit Management"]
-    assert "ISO 27001:2022" in _labels(page, "#sub-fw-items .nx-t") and "Custom Frameworks" in _labels(page, "#sub-fw-items .nx-t")
-    trust = _labels(page, "#sub-trust-items .nx-t")
-    for part in ("Overview", "Trust Center", "Questionnaires", "Customer Commitments", "Accounts", "Knowledge Center", "Settings"):
-        assert part in trust, part
-    # Risk Management (#308): the built page is clickable, the rest is marked Soon.
-    risk = page.locator("#risk-items")
-    assert "Third-Party Risk" in risk.inner_text()
-    for part in ("Enterprise Risk Management", "Risk Register", "Monitoring", "Risk Mitigation Planning", "Risk Reporting"):
-        item = risk.locator(".di", has_text=part)
-        assert item.count() == 1 and item.get_attribute("aria-disabled") == "true", part
+    assert comp == ["Cross-Compliance Heatmap", "Security standards", "Privacy", "AI", "Cloud & SaaS", "Sector & region",
+                    "Custom Frameworks", "Customer Trust", "Audit Management"]
+    assert "ISO 27001:2022" in _labels(page, "#fw-sec-items .nx-t") and "GDPR" in _labels(page, "#fw-priv-items .nx-t")
+    pages = [page.locator(f"#{g}-items [data-page]").nth(i).get_attribute("data-page")
+             for g in ("fw-sec", "fw-priv", "fw-ai", "fw-cloud", "fw-sector")
+             for i in range(page.locator(f"#{g}-items [data-page]").count())]
+    expected = {f.name for f in SITE_DIR.glob("*.html")} & FRAMEWORK_PAGES
+    assert len(pages) == len(set(pages)) == 28, "every framework exactly once"
+    assert set(pages) == expected, set(pages) ^ expected
+    assert _labels(page, "#sub-trust-items .nx-t") == ["Trust Center", "Questionnaires"]
+    assert _labels(page, "#risk-items .nx-t") == ["Third-Party Risk"]
+    # Only pages that exist are in the menu: nothing announced as "Soon" (Stefan, 1 Dec).
+    assert page.locator("#sb .nx-soon").count() == 0 and "Soon" not in page.locator("#sb").inner_text()
     assert not page.errors
 
 
 def test_only_the_group_of_the_current_page_is_open(page, site):
     _open(page, site)
     assert "open" in page.locator("#drop-items").get_attribute("class")
-    assert "open" in page.locator("#sub-fw-items").get_attribute("class"), "the framework list opens on a framework page"
-    assert "open" not in page.locator("#sub-trust-items").get_attribute("class")
-    assert page.locator("#sub-fw-items .di.on .nx-t").inner_text().strip() == "ISO 27001:2022"
+    assert "open" in page.locator("#fw-sec-items").get_attribute("class"), "the family of the current framework opens"
+    for closed in ("#fw-priv-items", "#fw-ai-items", "#fw-cloud-items", "#fw-sector-items", "#sub-trust-items"):
+        assert "open" not in page.locator(closed).get_attribute("class"), closed
+    assert page.locator("#fw-sec-items .di.on .nx-t").inner_text().strip() == "ISO 27001:2022"
     for closed in ("#cloud-items", "#risk-items", "#cost-items", "#plat-items"):
         assert "open" not in (page.locator(closed).get_attribute("class") or ""), closed
 
 
-def test_a_group_rolls_out_and_stays_open_on_the_next_page(page, site):
+def test_after_a_reload_only_the_group_of_the_current_page_is_open(page, site):
+    """Codex review: restored or programmatic opening must keep the accordion rule."""
     _open(page, site)
-    page.click("#ni-plat")
-    assert page.locator("#plat-items .di", has_text="Marketplace").is_visible()
-    page.locator("#sub-trust-items").evaluate("n => n")  # exists
-    page.click('[data-key="sub-trust"]')
-    assert "open" in page.locator("#sub-trust-items").get_attribute("class")
+    page.click('[data-key="fw-priv"]')
     page.goto(page.url)
     page.wait_for_selector("#sb .sb-nav .ni-item")
-    assert "open" in page.locator("#plat-items").get_attribute("class"), "a group you opened stays open"
+    assert "open" in page.locator("#fw-sec-items").get_attribute("class")
+    assert "open" not in page.locator("#fw-priv-items").get_attribute("class")
+    page.click("#ni-plat")
+    page.evaluate("NiagarosNav.select(document.getElementById('ni-inv'))")
+    assert "open" in page.locator("#cloud-items").get_attribute("class")
+    assert "open" not in page.locator("#plat-items").get_attribute("class"), "selecting a view closes the other groups"
 
 
-def test_soon_items_do_not_navigate_and_groups_toggle(page, site):
+def test_a_group_toggles_open_and_closed(page, site):
     _open(page, site)
     page.click("#ni-risk")
     assert "open" in page.locator("#risk-items").get_attribute("class")
-    url = page.url
-    page.locator("#risk-items .di", has_text="Risk Register").click()
-    page.wait_for_timeout(200)
-    assert page.url == url, "an item that is not built yet must not lead anywhere"
     page.click("#ni-risk")
     assert "open" not in page.locator("#risk-items").get_attribute("class")
 
@@ -125,6 +145,7 @@ def test_security_path_items_are_shown_to_the_security_role(page, site):
 @pytest.mark.flow("E2E-PEOPLE-001")
 def test_someone_without_a_name_is_sent_to_the_start_page(page, site):
     page.add_init_script("localStorage.setItem('niagaros_token', 'test-token')")
+    _no_real_api(page)
     page.route("**/default/profile", lambda r: r.fulfill(status=200, headers=CORS, content_type="application/json",
                                                          body='{"name_required": true}'))
     _access(page, True)
@@ -135,8 +156,13 @@ def test_someone_without_a_name_is_sent_to_the_start_page(page, site):
 @pytest.mark.flow("E2E-PEOPLE-001")
 def test_a_failing_profile_service_never_blocks_a_page(page, site):
     page.add_init_script("localStorage.setItem('niagaros_token', 'test-token')")
+    _no_real_api(page)
     page.route("**/default/profile", lambda r: r.fulfill(status=503, headers=CORS, content_type="application/json", body="{}"))
-    _open(page, site)
+    page.route("**/default/get-dashboard-data**", lambda r: r.fulfill(status=200, headers=CORS, content_type="application/json",
+                                                                         body='{"accounts": [], "findings": []}'))
+    _access(page, True)
+    page.goto(f"{site}/iso27001.html?account_id={ACCOUNT}")
+    page.wait_for_selector("#sb .sb-nav .ni-item")
     page.wait_for_timeout(500)
     assert page.url.endswith(f"iso27001.html?account_id={ACCOUNT}")
 
@@ -154,6 +180,7 @@ def test_switching_account_rechecks_security_access_and_ignores_stale_answers(pa
     """Codex review: the check ran once. Now it follows the selected account, and a late answer for the previous
     account must not decide what is shown for the new one."""
     other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    _no_real_api(page)
 
     def access(route):
         allowed = other in route.request.url
@@ -209,3 +236,17 @@ def test_selecting_a_view_marks_one_item_and_opens_its_group(page, site):
     assert page.locator("#sb .di.on .nx-t").inner_text().strip() == "Issues"
     assert "open" in page.locator("#cloud-items").get_attribute("class")
     assert "on" in page.locator("#ni-cloud").get_attribute("class")
+
+
+
+def test_groups_work_as_an_accordion(page, site):
+    """Opening a group closes the others on the same level, so the menu never shows everything at once."""
+    _open(page, site)
+    page.click("#ni-cloud")
+    assert "open" in page.locator("#cloud-items").get_attribute("class")
+    assert "open" not in page.locator("#drop-items").get_attribute("class"), "Compliance closed when Cloud Security opened"
+    page.click("#ni-comp")
+    page.click('[data-key="fw-priv"]')
+    assert "open" in page.locator("#fw-priv-items").get_attribute("class")
+    assert "open" not in page.locator("#fw-sec-items").get_attribute("class"), "one framework family open at a time"
+    assert "open" not in page.locator("#cloud-items").get_attribute("class")
