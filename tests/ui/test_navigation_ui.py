@@ -37,7 +37,9 @@ def test_menu_is_a_few_named_groups(page, site):
         assert name in cloud, name
     platform = _labels(page, "#plat-items > .di .nx-t")
     assert "Marketplace" in platform and "Integrations" not in platform, "Integrations and Marketplace are one item"
-    assert "Alerts" in platform and "Enterprise" in platform
+    assert "Alerts" in platform and "Enterprise & Security role" in platform
+    assert "Team & roles" in platform, "roles are easy to find: Team (admin/security/compliance/viewer) and Enterprise"
+    assert page.locator('#plat-items [data-page="/settings/team"]').count() == 1
     assert {"Cloud Cost", "Calculators", "Reports", "Projects"} <= set(_labels(page, "#cost-items > .di .nx-t"))
     # Compliance (#307): Frameworks and Customer Trust are groups of their own inside Compliance.
     comp = _labels(page, "#drop-items > .di .nx-t")

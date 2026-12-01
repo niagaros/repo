@@ -77,7 +77,8 @@
     { kind: 'group', id: 'ni-plat', items: 'plat-items', arrow: 'plat-arrow', ico: '⚙', t: 'Platform', children: [
       { kind: 'page', page: 'notification_settings.html', t: 'Alerts', dot: '#f43f5e' },
       { kind: 'page', page: 'marketplace.html', t: 'Marketplace', dot: '#a855f7' },
-      { kind: 'page', page: 'enterprise.html', t: 'Enterprise', dot: '#0ea5e9' },
+      { kind: 'page', page: '/settings/team', t: 'Team & roles', dot: '#ef4444', noAccount: true },
+      { kind: 'page', page: 'enterprise.html', t: 'Enterprise & Security role', dot: '#0ea5e9' },
       { kind: 'soon', t: 'IAM Analysis' },
       { kind: 'page', page: 'test_dashboard.html', t: 'Automated Testing', dot: '#64748b', noAccount: true },
       { kind: 'page', page: 'status.html', t: 'System Status', dot: '#22c55e', noAccount: true }
