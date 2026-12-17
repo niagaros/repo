@@ -131,6 +131,8 @@
     '#nx-audit-bar b{color:#fff;letter-spacing:.06em}',
     '#nx-audit-bar span{font-weight:500;color:#c7d2fe}',
     '#nx-audit-bar a{margin-left:auto;color:#fff;background:#4338ca;border-radius:6px;padding:4px 10px;text-decoration:none}',
+    'html.nx-auditor .sb-footer .ni-item{opacity:.42;cursor:not-allowed;pointer-events:none}',
+    'html.nx-auditor .tp-right .btn-icon{display:none}',
     '#nx-audit-toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9999;background:#111827;color:#fff;padding:9px 16px;border-radius:8px;font:500 12.5px Inter,system-ui,sans-serif;display:none}',
     '#sb.col .sb-nav .nx-sec,#sb.col .sb-nav .nx-chip,#sb.col .sb-nav .nl,#sb.col .sb-nav .drop-items{display:none!important}'
   ].join('\n');
@@ -372,6 +374,10 @@
     }
     document.documentElement.classList.add('nx-auditor');
     document.addEventListener('click', auditorGuard, true);
+    nav.addEventListener('click', function (e) {
+      var lockedItem = e.target.closest('.nx-lock');
+      if (lockedItem) auditorToast('Locked: ' + (lockedItem.textContent || '').replace('🔒', '').trim() + ' is not part of your audit.');
+    });
     nav.insertAdjacentHTML('afterbegin', '<div class="ni-item nx-portal" data-page="/auditor" data-noacct="1" role="link" title="Back to the auditor portal">' +
       '<span class="ni">←</span><span class="nt">Auditor portal</span></div>');
     return true;

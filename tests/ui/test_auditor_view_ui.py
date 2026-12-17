@@ -68,6 +68,7 @@ def test_a_locked_item_does_nothing_when_clicked(page, site):
     page.locator("#cloud-items .nx-lock[title^=\"Issues \"]").click()
     page.wait_for_timeout(300)
     assert page.url.split("?")[0].endswith("/iso27001.html")
+    assert page.locator("#nx-audit-toast").inner_text() == "Locked: Issues is not part of your audit."
     page.locator("#sb .sb-nav .nx-lock", has_text="Dashboard").click()
     page.wait_for_timeout(300)
     assert page.url.split("?")[0].endswith("/iso27001.html")
