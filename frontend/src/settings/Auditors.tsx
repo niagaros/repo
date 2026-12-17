@@ -55,6 +55,10 @@ interface ActivityEntry {
 
 const describeAction = (action: string) => action.replace(/_/g, " ");
 
+// De database geeft een tijdstempel met een T en microseconden; daar heeft
+// niemand iets aan bij het naast elkaar leggen van een log en een bestand.
+const tidyMoment = (waarde: string) => waarde.replace("T", " ").slice(0, 19);
+
 export default function Auditors() {
   const { loading: authLoading, email } = useRequireAuth();
   const [loadState, setLoadState] = useState<"loading" | "loaded" | "error">("loading");
@@ -376,11 +380,34 @@ export default function Auditors() {
                   {(activityByEngagement[en.id] || []).length === 0 ? (
                     <div style={{ color: "#4e627a", fontSize: 12 }}>No activity yet.</div>
                   ) : (
-                    (activityByEngagement[en.id] || []).map((a, i) => (
-                      <div key={i} style={{ fontSize: 12, color: "#4e627a", padding: "3px 0" }}>
-                        <span style={{ color: "#e2e8f0" }}>{a.auditor_email}</span> {describeAction(a.action)}
-                      </div>
-                    ))
+                    (activityByEngagement[en.id] || []).map((a, i) => {
+                      // A download carries the fingerprint of what was handed over.
+                      // Showing it here is the point of recording it: the auditor can
+                      // hold their copy against a line they did not write themselves.
+                      const fingerprint =
+                        typeof a.details?.evidence_sha256 === "string" ? a.details.evidence_sha256 : "";
+                      return (
+                        <div key={i} style={{ fontSize: 12, color: "#4e627a", padding: "3px 0" }}>
+                          <div>
+                            <span style={{ color: "#e2e8f0" }}>{a.auditor_email}</span> {describeAction(a.action)}
+                            {a.created_at && (
+                              <span style={{ color: "#4e627a" }}> · {tidyMoment(a.created_at)}</span>
+                            )}
+                          </div>
+                          {fingerprint && (
+                            <div
+                              title="SHA-256 of the evidence record that was handed over"
+                              style={{
+                                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                                fontSize: 11, color: "#6b7280", wordBreak: "break-all", marginTop: 2,
+                              }}
+                            >
+                              {fingerprint}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               )}
