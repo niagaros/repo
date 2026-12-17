@@ -71,6 +71,7 @@ const frameworkLabel = (key: string) => FRAMEWORK_LABELS[key] || key;
 // Activity details worth a word next to the action: which framework page was opened, which were chosen.
 function activityDetail(action: string, details: Record<string, unknown> | null | undefined): string {
   if (!details) return "";
+  if (action === "framework_viewed" && details.framework === "dashboard") return "Dashboard (their frameworks only)";
   if (action === "framework_viewed" && typeof details.framework === "string") return frameworkLabel(details.framework);
   if (action === "frameworks_selected" && Array.isArray(details.frameworks)) {
     const list = (details.frameworks as unknown[]).filter((k): k is string => typeof k === "string");

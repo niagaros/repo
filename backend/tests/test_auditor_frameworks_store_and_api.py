@@ -177,6 +177,42 @@ def test_without_the_framework_parameter_the_auditor_gets_no_dashboard(conn, wor
     assert status == 403 and "findings" not in body
 
 
+def test_the_audit_dashboard_holds_only_the_chosen_frameworks_and_their_own_numbers(conn, world):
+    """The auditor's dashboard: the normal dashboard, filled with nothing but the frameworks they chose. No core
+    finding (the CRITICAL root-MFA row), no SOC 2, and the cards and severity split counted from those rows only."""
+    status, body = call(conn, AUDITOR, account_id=world["in"], auditor_framework="dashboard")
+    assert status == 200
+    assert {f["framework"] for f in body["findings"]} == {"ISO 27001:2022"}
+    assert body["services"] == [{"service": "ISO27001", "total": 1, "passed": 0, "failed": 1, "score": 0.0,
+                                 "last_verified": None, "is_stale": False}]
+    assert body["total"]["total"] == 1 and body["total"]["failed"] == 1
+    assert body["by_severity"] == {"HIGH": {"total": 1, "passed": 0, "failed": 1}}   # no CRITICAL: that is not theirs
+    assert body["auditor"]["framework"] == "dashboard" and body["auditor"]["frameworks"] == ["iso27001"]
+    assert body["dr_test_results"] == [] and "cross_compliance" not in body
+    with conn.cursor() as cur:
+        cur.execute("SELECT details FROM engagement_activity_log WHERE engagement_id = %s AND action = 'framework_viewed' "
+                    "ORDER BY created_at DESC LIMIT 1", (world["engagement"],))
+        assert cur.fetchone()[0] == {"framework": "dashboard", "cloud_account_id": world["in"]}
+
+
+def test_the_audit_dashboard_needs_a_choice_and_the_scope(conn, world):
+    status, body = call(conn, AUDITOR, account_id=world["out"], auditor_framework="dashboard")
+    assert status == 403 and body["code"] == "auditor_scope"
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM engagement_frameworks WHERE engagement_id = %s RETURNING framework_key", (world["engagement"],))
+        removed = [r[0] for r in cur.fetchall()]
+    conn.commit()
+    try:
+        status, body = call(conn, AUDITOR, account_id=world["in"], auditor_framework="dashboard")
+        assert status == 403 and body["code"] == "auditor_framework_not_selected" and "findings" not in body
+    finally:
+        with conn.cursor() as cur:
+            for k in removed:
+                cur.execute("INSERT INTO engagement_frameworks (engagement_id, framework_key) VALUES (%s, %s)",
+                            (world["engagement"], k))
+        conn.commit()
+
+
 def test_a_closed_engagement_gives_nothing(conn, world):
     status, _ = call(conn, "former@firm.test", account_id=world["in"], auditor_framework="iso27001")
     assert status == 403

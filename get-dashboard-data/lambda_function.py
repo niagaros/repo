@@ -165,14 +165,40 @@ AUDITOR_FRAMEWORKS = {
 AUDITOR_DENIED = "This page is not part of your audit. Choose the frameworks you audit in the auditor portal."
 
 
+AUDITOR_DASHBOARD = "dashboard"
+
+
+def _auditor_counts(findings):
+    """Dashboard numbers for an auditor, counted only from the findings they may see: per-service cards (each
+    framework's own rows, like section 3 of the member dashboard), the headline total and the severity split. A
+    member's headline leaves out mapped-framework copies; an auditor's chosen frameworks are often only mapped ones,
+    so their numbers count every row in their audit instead of borrowing the whole account's."""
+    services, sev = {}, {}
+    for f in findings:
+        for bucket, key in ((services, f["service"] or "Other"), (sev, (f["severity"] or "").upper())):
+            c = bucket.setdefault(key, [0, 0])
+            c[0] += 1
+            c[1] += f["result"] == "PASS"
+    total = len(findings)
+    passed = sum(1 for f in findings if f["result"] == "PASS")
+    return {
+        "services": [{"service": k, "total": t, "passed": p, "failed": t - p, "score": round(p * 100.0 / t, 1),
+                      "last_verified": None, "is_stale": False} for k, (t, p) in sorted(services.items())],
+        "total": {"service": "TOTAL", "total": total, "passed": passed, "failed": total - passed,
+                  "score": round(passed * 100.0 / total, 1) if total else 0, "last_verified": None, "is_stale": False},
+        "by_severity": {k: {"total": t, "passed": p, "failed": t - p} for k, (t, p) in sev.items()},
+    }
+
+
 def _auditor_view(conn, email, account_id, framework_key):
-    """(status, body) for an external auditor opening one framework page, read-only.
+    """(status, body) for an external auditor opening one framework page, or the dashboard (framework_key "dashboard":
+    every framework they chose at once), read-only.
 
     Allowed only when, at this moment: the caller is on an engagement that has not ended or been closed, the account
     is in that engagement's scope, and the auditor chose this framework. The answer holds the scope accounts, the
     account's scan metadata and the findings of this one framework, nothing else (no other frameworks, no backup or
     restore-test data, no heatmap). Every opened page is written to the engagement's activity log."""
-    if framework_key not in AUDITOR_FRAMEWORKS:
+    if framework_key != AUDITOR_DASHBOARD and framework_key not in AUDITOR_FRAMEWORKS:
         return 403, {"error": AUDITOR_DENIED, "code": "auditor_framework_unknown"}
     try:
         with conn.cursor() as cur:
@@ -210,11 +236,16 @@ def _auditor_view(conn, email, account_id, framework_key):
                 WHERE engagement_id = %s ORDER BY framework_key
             """, (engagement_id,))
             chosen = [r[0] for r in cur.fetchall()]
-            if framework_key not in chosen:
+            # The dashboard is the auditor's overview of every framework they chose (none chosen: nothing to show yet,
+            # back to the portal to choose); a framework page needs that one framework to be chosen.
+            shown = [k for k in chosen if k in AUDITOR_FRAMEWORKS] if framework_key == AUDITOR_DASHBOARD else \
+                ([framework_key] if framework_key in chosen else [])
+            if not shown:
                 return 403, {"error": AUDITOR_DENIED, "code": "auditor_framework_not_selected"}
+            names = sorted({n for k in shown for n in AUDITOR_FRAMEWORKS[k]})
 
             cur.execute(FINDINGS_SELECT + "                      AND UPPER(f.framework) = ANY(%s)\n" + FINDINGS_ORDER,
-                        (account_id, list(AUDITOR_FRAMEWORKS[framework_key])))
+                        (account_id, names))
             findings = [_finding_row(row) for row in cur.fetchall()]
 
             cur.execute("""
@@ -246,9 +277,7 @@ def _auditor_view(conn, email, account_id, framework_key):
         "is_stale": _is_stale(last_scan_at),
         "stale_threshold_days": STALE_THRESHOLD_DAYS,
         "status": row[4] or "active",
-        "total": None,
-        "services": [],
-        "by_severity": {},
+        **_auditor_counts(findings),
         "findings": findings,
         "dr_test_results": [],
         "auditor": {

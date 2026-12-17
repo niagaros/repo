@@ -770,7 +770,31 @@ function toggleDrop(){
 
 const VIEWS=['dashboard','inventory','issues','graph','policies','reports','projects','heatmap'];
 const NAV_IDS={dashboard:'ni-dash',inventory:'ni-inv',issues:'ni-issues',graph:'ni-graph',policies:'ni-pol',reports:'ni-rep',projects:'ni-proj',heatmap:'ni-heatmap'};
+// Issue #266: an external auditor sees this dashboard read-only, with only the frameworks they chose (the API sends
+// nothing else). Its other views (Issues, Inventory, Heatmap, ...) stay locked, so the hash cannot open them.
+const AUDITOR=(window.NiagarosNav&&window.NiagarosNav.auditor)||null;
+const AUDIT_LOCKED_NOTE=msg=>`<div style="grid-column:1/-1;padding:16px;border:1px dashed #e5e7eb;border-radius:10px;color:#6b7280;font-size:12px;text-align:center;cursor:not-allowed">🔒 ${esc(msg)}, which is not part of your audit.</div>`;
+// The portal stored the choice when the auditor opened it; the API answers with the choice as it is now (another
+// auditor on the same engagement may have changed it). If they differ, store the new one and reload, so the menu,
+// the cards and the API agree.
+function auditorChoiceChanged(d){
+  if(!AUDITOR||!d.auditor||!Array.isArray(d.auditor.frameworks)) return false;
+  const now=[...d.auditor.frameworks].sort().join(','), stored=[...AUDITOR.frameworks].sort().join(',');
+  // In step again: forget the last reload, so a later change (even back to an earlier choice) is picked up.
+  if(now===stored){ try{ sessionStorage.removeItem('nx-audit-reloaded'); }catch(e){} return false; }
+  const step=stored+'>'+now;
+  // Reload once per new choice, and only once it is stored; otherwise render with the API's choice (render reads it
+  // from d), so this can never reload in a loop.
+  try{
+    if(sessionStorage.getItem('nx-audit-reloaded')===step) return false;   // reloaded for this change already
+    localStorage.setItem('niagaros_auditor', JSON.stringify({...AUDITOR, frameworks:d.auditor.frameworks}));
+    sessionStorage.setItem('nx-audit-reloaded', step);
+  }catch(e){ return false; }
+  location.reload();
+  return true;
+}
 function getHashView(){
+  if(AUDITOR) return 'dashboard';
   const hash = window.location.hash.slice(1);
   return VIEWS.includes(hash) ? hash : 'dashboard';
 }
@@ -1070,6 +1094,7 @@ async function loadData(){
       // 403 = no access to this account, 503 = access could not be verified (fail closed).
       throw new Error(d.error||('Dashboard data unavailable (HTTP '+r.status+')'));
     }
+    if(auditorChoiceChanged(d)) return;
     render(d);
   }catch(e){
     document.getElementById('v-load').innerHTML='<div class="err-box">'+esc(e.message)+'</div>';
@@ -1079,6 +1104,8 @@ async function loadData(){
 
 // ── Render ───────────────────────────────────────────
 function render(d){
+  const auditFws=AUDITOR?((d.auditor&&Array.isArray(d.auditor.frameworks))?d.auditor.frameworks:AUDITOR.frameworks):[];
+  const auditRaw=!AUDITOR||auditFws.includes('cis_benchmark');   // the raw AWS scan results belong to the CIS Benchmark
   const bySev=d.by_severity||{}, svcs=d.services||[];
   allF=d.findings||[]; filtF=[...allF];
   lastCrossCompliance=d.cross_compliance||null;
@@ -1106,7 +1133,7 @@ function render(d){
   renderAcctList();
 
   document.getElementById('last-scan').innerHTML='Last scan: '+(d.last_scan_at||'—').substring(0,16)+(d.is_stale?' <span style="color:#f59e0b;font-weight:700">⚠ stale (>'+d.stale_threshold_days+'d)</span>':'');
-  document.getElementById('nav-count').textContent=rawFailed;
+  const navCount=document.getElementById('nav-count'); if(navCount) navCount.textContent=rawFailed;   // absent when Issues is locked (auditor)
   if(d.account_name) document.getElementById('chip-account').textContent='🏢 '+d.account_name+' ▾';
   else if(d.account_id) document.getElementById('chip-account').textContent='🏢 '+d.account_id.substring(0,8)+'… ▾';
 
@@ -1122,9 +1149,9 @@ function render(d){
   const sumStats=[
     {ico:'📦',bg:'#eff6ff',n:totalAssets,  l:'Total Assets',      clr:'#3b82f6', action:()=>show('inventory',document.getElementById('ni-inv'))},
     {ico:'⚠', bg:'#fef2f2',n:openIssues,   l:'Open Issues',       clr:'#ef4444', action:()=>{document.getElementById('f-res').value='FAIL';applyF();show('issues',document.getElementById('ni-issues'));}},
-    {ico:'✓', bg:'#f0fdf4',n:score+'%',l:'Compliance Score',clr:'#10b981',action:()=>show('dashboard',document.getElementById('ni-dash'))},
+    {ico:'✓', bg:'#f0fdf4',n:(AUDITOR&&!total)?'—':score+'%',l:(AUDITOR&&!total)?'Compliance Score (manual evidence only)':'Compliance Score',clr:'#10b981',action:()=>show('dashboard',document.getElementById('ni-dash'))},
     {ico:'🗂',bg:'#fdf4ff',n:activeProjects,l:'Projects in Progress',clr:'#8b5cf6',action:()=>show('projects',document.getElementById('ni-proj'))},
-  ];
+  ].filter(s=>!AUDITOR||s.l!=='Projects in Progress');   // a fixed number, not data from this audit
   document.getElementById('sum-bar').innerHTML=sumStats.map((s,i)=>
     `<div class="sum-stat anim" style="animation-delay:${i*.04}s" onclick="(${s.action.toString()})()">
       <div class="sum-stat-ico" style="background:${s.bg}">${s.ico}</div>
@@ -1215,8 +1242,22 @@ function render(d){
     {name:'23 NYCRR 500 (NYDFS)', sub:'NY Dept. of Financial Services', sc:nydfs.score||0, p:nydfs.passed||0, f:nydfs.failed||0, clr:'#be123c', go:"navTo('nydfs.html')"},
     {name:'NIST Privacy Framework', sub:'Privacy Risk Management', sc:nistpriv.score||0, p:nistpriv.passed||0, f:nistpriv.failed||0, clr:'#0284c7', go:"navTo('nist_privacy.html')"},
   ];
-  document.getElementById('comp-grid').innerHTML=fws.map(fw=>{
-    if(fw.manual) return `<div class="comp-card anim" onclick="${fw.go}">
+  // An auditor sees only the frameworks they chose; the cards open those framework pages, nothing else does. The
+  // choice comes from the API answer (loadData reloads when it differs from the copy the portal stored).
+  const fwKey=fw=>(/navTo\('([a-z0-9_]+)\.html'\)/.exec(fw.go)||[])[1];
+  const shownFws=AUDITOR?fws.filter(fw=>auditFws.includes(fwKey(fw))):fws;
+  const okCls=AUDITOR?' nx-ok':'';
+  if(AUDITOR){
+    document.querySelectorAll('#v-dashboard .section-link').forEach(e=>e.hidden=true);
+    const note=document.querySelector('#v-dashboard .section-note');
+    if(note) note.textContent='Counted from the frameworks in your audit · read-only';
+    document.querySelectorAll('.tp-right button').forEach(b=>{
+      if(!b.dataset.locked){ b.dataset.locked='1'; b.textContent='🔒 '+b.textContent.replace(/^[^A-Za-z]+/,''); b.title='Not part of your audit'; }
+    });
+  }
+  const hiddenFws=fws.length-shownFws.length;
+  document.getElementById('comp-grid').innerHTML=shownFws.map(fw=>{
+    if(fw.manual) return `<div class="comp-card anim${okCls}" onclick="${fw.go}">
       <div class="cc-hdr"><div><div class="cc-name">${fw.name}</div><div class="cc-sub">${fw.sub}</div></div><div class="cc-pct">—</div></div>
       <div class="cc-bar"><div class="cc-bar-f" style="background:${fw.clr}" data-w="0"></div></div>
       <div class="cc-foot">
@@ -1225,7 +1266,7 @@ function render(d){
       </div>
     </div>`;
     const [st,sc]=fw.sc>=75?['On Track','badge-ok']:fw.sc>=50?['At Risk','badge-warn']:['Critical','badge-risk'];
-    return `<div class="comp-card anim" onclick="${fw.go}">
+    return `<div class="comp-card anim${okCls}" onclick="${fw.go}">
       <div class="cc-hdr"><div><div class="cc-name">${fw.name}</div><div class="cc-sub">${fw.sub}</div></div><div class="cc-pct">${fw.sc}%</div></div>
       <div class="cc-bar"><div class="cc-bar-f" style="background:${fw.clr}" data-w="${fw.sc}"></div></div>
       <div class="cc-foot">
@@ -1233,7 +1274,7 @@ function render(d){
         <span class="${sc}">${st}</span>
       </div>
     </div>`;
-  }).join('');
+  }).join('')+(AUDITOR&&hiddenFws?`<div class="comp-card" style="cursor:not-allowed;opacity:.55;display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:#6b7280">🔒 ${hiddenFws} other frameworks are not part of your audit</div>`:'');
   later(()=>$$('.cc-bar-f').forEach(b=>b.style.width=b.dataset.w+'%'));
 
   // ── Resources ───────────────────────────────────
@@ -1273,6 +1314,12 @@ function render(d){
     </div>`;
   }).join('');
   document.getElementById('res-total').textContent=totalIssues+' total issues';
+  // These cards count the raw AWS scan results, which belong to the CIS Benchmark. Without it in the audit they would
+  // read "All passing" for data the auditor is not shown, so they say so instead.
+  if(!auditRaw){
+    document.getElementById('res-grid').innerHTML=AUDIT_LOCKED_NOTE('Resource categories count the AWS scan results (CIS Benchmark)');
+    document.getElementById('res-total').textContent='—';
+  }
 
   // ── Right panel: Framework Readiness ─────────────
   // No blended average across frameworks — AWS Security Hub, Vanta,
@@ -1280,7 +1327,13 @@ function render(d){
   // collapse them into one number (different denominators, different
   // control weighting per framework make an average statistically
   // meaningless). This shows the honest spread instead.
-  const scored=fws.filter(f=>!f.manual);
+  const scored=shownFws.filter(f=>!f.manual);
+  if(!scored.length){   // an auditor of ISO 42001 only: that framework is manual evidence, nothing is scored
+    document.getElementById('rp-fw-count').textContent='No framework in your audit is scored automatically';
+    document.getElementById('rp-fw-range').innerHTML='';
+    document.getElementById('rp-fw-statusline').textContent='';
+    document.getElementById('rp-status').textContent='—';
+  } else {
   const fwSorted=[...scored].sort((a,b)=>a.sc-b.sc);
   const lowest=fwSorted[0], highest=fwSorted[fwSorted.length-1];
   const midIdx=fwSorted.length/2;
@@ -1306,6 +1359,7 @@ function render(d){
   if(criticalCt>0){st.textContent='Attention';st.style='background:#fef2f2;color:#ef4444;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px';}
   else if(atRisk>0){st.textContent='Mixed';st.style='background:#fffbeb;color:#f59e0b;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px';}
   else{st.textContent='Good';st.style='background:#f0fdf4;color:#10b981;font-size:11px;font-weight:600;padding:2px 8px;border-radius:4px';}
+  }
 
   // ── Top Impact ────────────────────────────────────
   // Every mapper Lambda already stamps findings.details.mapped_checks —
@@ -1354,6 +1408,7 @@ function render(d){
         <div class="rp-impact-badge">${x.imp.controls}</div>
       </div>`).join('')
     : '<div style="font-size:12px;color:#9ca3af">No high-impact issues linked</div>';
+  if(!auditRaw) document.getElementById('rp-impact').innerHTML=AUDIT_LOCKED_NOTE('Top Impact needs the AWS scan results (CIS Benchmark)');
 
   // ── Top Findings (from real data) ────────────────
   const sevOrder=['CRITICAL','HIGH','MEDIUM','LOW'];
@@ -1462,7 +1517,7 @@ function render(d){
   // Deep link from a disaster-recovery notification (?dr_resource=...): open the
   // database issues with the backup & recovery evidence, once.
   const params=new URLSearchParams(location.search);
-  if(params.has('dr_resource')){
+  if(params.has('dr_resource')&&!AUDITOR){
     params.delete('dr_resource');
     const qs=params.toString();
     history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);

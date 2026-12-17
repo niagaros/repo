@@ -28,9 +28,22 @@
       var a = JSON.parse(localStorage.getItem('niagaros_auditor') || 'null');
       if (!a || !Array.isArray(a.frameworks)) return '';
     } catch (e) { return ''; }
-    var m = /^([a-z0-9_]+)\.html$/.exec(location.pathname.split('/').pop() || '');
+    var page = location.pathname.split('/').pop() || '';
+    if (page === 'niagaros-dashboard.html') return 'dashboard';   // the overview of every chosen framework
+    var m = /^([a-z0-9_]+)\.html$/.exec(page);
     return m ? m[1] : '';
   }
+
+  // Every signed-in page loads this file first, also pages without the shared menu (CIEM, Cloud Cost, ...), so an
+  // auditor who types the address of a page outside the audit is sent back to the portal here, before it renders.
+  // Only the dashboard and the chosen framework pages are left open; the API refuses the rest in any case.
+  (function () {
+    var a;
+    try { a = JSON.parse(localStorage.getItem('niagaros_auditor') || 'null'); } catch (e) { return; }
+    if (!a || !Array.isArray(a.frameworks)) return;
+    var key = auditorFramework();
+    if (key !== 'dashboard' && a.frameworks.indexOf(key) < 0) location.replace('/auditor');
+  })();
 
   window.fetch = function (input, init) {
     var url = (typeof input === 'string' || input instanceof URL) ? String(input) : (input && input.url) || '';

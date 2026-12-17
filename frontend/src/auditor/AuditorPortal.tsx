@@ -377,7 +377,7 @@ export default function AuditorPortal() {
       setDraft(saved);
       setCatalog(data.catalog || catalog);
       setAuditorMode({ engagement: engagement?.name || "", access_ends: engagement?.end_date || "", frameworks: saved });
-      setFwMessage(saved.length ? "Saved. These frameworks are now open for you." : "Saved. No frameworks are open.");
+      setFwMessage(saved.length ? "Saved. Open the audit dashboard to start." : "Saved. No frameworks are open.");
     } catch {
       setFwMessage("Could not reach the server.");
     } finally {
@@ -395,6 +395,8 @@ export default function AuditorPortal() {
     const acct = scope[0]?.id;
     window.location.href = `/${key}.html${acct ? `?account_id=${encodeURIComponent(acct)}` : ""}`;
   };
+  // The dashboard as everyone knows it, read-only, with only the chosen frameworks; everything else on it is locked.
+  const openDashboard = () => openFramework("niagaros-dashboard");
 
   useEffect(() => {
     if (authLoading || !email) return;
@@ -515,6 +517,18 @@ export default function AuditorPortal() {
                 The rest of the platform stays locked. Your choice and every page you open are recorded in the
                 organization's activity log.
               </div>
+
+              {chosen.length > 0 && (
+                <button
+                  data-testid="open-audit-dashboard"
+                  onClick={openDashboard}
+                  disabled={scope.length === 0}
+                  title={scope.length === 0 ? "No cloud account in your scope yet" : "Open the dashboard with your frameworks"}
+                  style={{ width: "100%", background: "#4338ca", border: "none", color: "#fff", borderRadius: 10, padding: "12px 16px", fontSize: 14, fontWeight: 700, marginBottom: 12, cursor: scope.length ? "pointer" : "default" }}
+                >
+                  Open audit dashboard →
+                </button>
+              )}
 
               {chosen.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>

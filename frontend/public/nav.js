@@ -96,7 +96,9 @@
   }
   var AUDITOR = auditorInfo();
   function auditorAllows(page) {
-    return !!AUDITOR && /^[a-z0-9_]+\.html$/.test(page) && AUDITOR.frameworks.indexOf(page.slice(0, -5)) >= 0;
+    if (!AUDITOR) return false;
+    if (page === DASH) return true;   // the dashboard itself, showing only the chosen frameworks (its views stay locked)
+    return /^[a-z0-9_]+\.html$/.test(page) && AUDITOR.frameworks.indexOf(page.slice(0, -5)) >= 0;
   }
 
   // Pages that belong to a menu item without being one (the Jira/Monday setup page is reached from Marketplace).
@@ -133,6 +135,11 @@
     '#nx-audit-bar a{margin-left:auto;color:#fff;background:#4338ca;border-radius:6px;padding:4px 10px;text-decoration:none}',
     'html.nx-auditor .sb-footer .ni-item{opacity:.42;cursor:not-allowed;pointer-events:none}',
     'html.nx-auditor .tp-right .btn-icon{display:none}',
+    'html.nx-audit-dash .main [onclick]{cursor:not-allowed}',
+    'html.nx-audit-dash .main .nx-ok,html.nx-audit-dash .main #chip-account,html.nx-audit-dash .main .acct-item,html.nx-audit-dash .main .avatar{cursor:pointer}',
+    'html.nx-audit-dash .tp-right button{opacity:.45}',
+    'html.nx-audit-dash .sum-stat,html.nx-audit-dash .ov-card,html.nx-audit-dash .res-card{position:relative}',
+    'html.nx-audit-dash .sum-stat::after,html.nx-audit-dash .ov-card::after,html.nx-audit-dash .res-card::after{content:"\\1F512";position:absolute;top:8px;right:10px;font-size:11px;opacity:.55}',
     '#nx-audit-toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9999;background:#111827;color:#fff;padding:9px 16px;border-radius:8px;font:500 12.5px Inter,system-ui,sans-serif;display:none}',
     '#sb.col .sb-nav .nx-sec,#sb.col .sb-nav .nx-chip,#sb.col .sb-nav .nl,#sb.col .sb-nav .drop-items{display:none!important}'
   ].join('\n');
@@ -186,7 +193,7 @@
 
   // In auditor mode every item except the chosen framework pages is rendered locked: visible, but without a target.
   function locked(item) {
-    return !!AUDITOR && (item.kind === 'view' || (item.kind === 'page' && !auditorAllows(item.page)));
+    return !!AUDITOR && ((item.kind === 'view' && item.view !== 'dashboard') || (item.kind === 'page' && !auditorAllows(item.page)));
   }
   function lockedHtml(item, cls) {
     return '<div class="' + cls + ' nx-lock" aria-disabled="true" title="' + esc(item.t) + ' is not part of your audit"><span class="' +
@@ -331,6 +338,10 @@
 
   // Links and buttons elsewhere on a framework page (header shortcuts, "back to dashboard") would lead out of the audit.
   // They are stopped before the page's own handler runs; links to another chosen framework still work.
+  // On the dashboard every card and button opens a view or starts an action (scan, report, filter), so an auditor's
+  // click is stopped there unless it opens a chosen framework or is one of these: the account menu, switching between
+  // scope accounts, logging out, closing a message.
+  var AUDITOR_DASH_OK = /^\s*(toggleAcctDd|switchAccount|logout|closeToast)\(/;
   function auditorGuard(e) {
     var a = e.target.closest && e.target.closest('a[href],[onclick]');
     if (!a || a.closest('#nx-audit-bar') || a.closest('#sb .sb-nav')) return;
@@ -340,11 +351,17 @@
         var u = new URL(a.getAttribute('href'), location.href);
         if (u.origin !== location.origin || u.pathname === location.pathname) return;   // in-page anchors, other sites
         target = u.pathname.split('/').pop();
+        if (target === DASH && u.hash && u.hash !== '#dashboard') target = '';   // a dashboard view such as #issues
       } catch (err) { return; }
     } else {
-      var m = /\b(dashTo|navTo|goTo|go)\(\s*['"]([^'"]*)['"]/.exec(a.getAttribute('onclick') || '');
-      if (!m) { if (!/location\.href|window\.open/.test(a.getAttribute('onclick') || '')) return; target = ''; }
-      else target = m[1] === 'dashTo' ? DASH : m[2];
+      var code = a.getAttribute('onclick') || '';
+      var m = /\b(dashTo|navTo|goTo|go)\(\s*['"]([^'"]*)['"]/.exec(code);
+      var h = /location\.href\s*=\s*['"]([^'"#?]+)['"]/.exec(code);
+      if (m) target = m[1] === 'dashTo' ? (m[2] && m[2] !== 'dashboard' ? '' : DASH) : m[2];
+      else if (h) target = h[1];
+      else if (/window\.open|location\.href/.test(code)) target = '';
+      else if (currentPage() === DASH && a.closest('.main') && !AUDITOR_DASH_OK.test(code)) target = '';   // the dashboard's own actions
+      else return;
       if (/^[a-z0-9_]+$/.test(target)) target += '.html';
     }
     if (target && auditorAllows(target)) return;
@@ -373,6 +390,7 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
     }
     document.documentElement.classList.add('nx-auditor');
+    if (currentPage() === DASH) document.documentElement.classList.add('nx-audit-dash');
     document.addEventListener('click', auditorGuard, true);
     nav.addEventListener('click', function (e) {
       var lockedItem = e.target.closest('.nx-lock');
