@@ -290,6 +290,29 @@
       ]
     },
     {
+      "id": "E2E-AUD-003",
+      "domain": "Audit",
+      "name": "Framework-specific audit: the auditor chooses frameworks and sees only those, read-only, for the accounts in scope; the rest of the platform is locked (menu, page links, dashboard API)",
+      "severity": "P1",
+      "exists": true,
+      "environment": "local browser + PostgreSQL, APIs mocked in the browser",
+      "owner": "Compliance Engineering",
+      "frequency": "Every PR",
+      "dependencies": [
+        "Browser",
+        "PostgreSQL"
+      ],
+      "paths": [
+        "frontend/public/nav.js",
+        "frontend/public/auth-fetch.js",
+        "get-dashboard-data/lambda_function.py",
+        "backend/src/api/auditor_handler.py",
+        "backend/migrations/045_engagement_frameworks.sql",
+        "frontend/src/auditor/AuditorPortal.tsx",
+        "frontend/src/settings/Auditors.tsx"
+      ]
+    },
+    {
       "id": "E2E-TPRM-001",
       "domain": "Third-Party Risk",
       "name": "Vendor created -> listed -> updated -> deleted",

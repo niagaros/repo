@@ -485,10 +485,13 @@ class TestGetAuditorRejectsClosedOrUnknown:
         db = MagicMock()
         db.get_active_engagement_for_auditor.return_value = ACTIVE_ENGAGEMENT
         db.list_engagement_scope.return_value = [ORG_ACCOUNT_1]
+        db.list_engagement_frameworks.return_value = ["iso27001"]
         with patch.object(ah, "_get_authenticated_email", return_value="auditor@firm.com"):
             resp = ah.handle_auditor_view_scope({}, db)
         assert resp["statusCode"] == 200
-        assert json.loads(resp["body"])["scope"] == [ORG_ACCOUNT_1]
+        body = json.loads(resp["body"])
+        assert body["scope"] == [ORG_ACCOUNT_1]
+        assert body["frameworks"] == ["iso27001"]   # #266: the auditor's framework choice comes along
 
     def test_active_engagement_logs_a_login(self):
         """Issue #266, acceptance criterion #5: the activity dashboard
@@ -497,6 +500,7 @@ class TestGetAuditorRejectsClosedOrUnknown:
         db = MagicMock()
         db.get_active_engagement_for_auditor.return_value = ACTIVE_ENGAGEMENT
         db.list_engagement_scope.return_value = [ORG_ACCOUNT_1]
+        db.list_engagement_frameworks.return_value = []
         with patch.object(ah, "_get_authenticated_email", return_value="auditor@firm.com"):
             ah.handle_auditor_view_scope({}, db)
         db.log_engagement_activity.assert_called_once_with("e1", "auditor@firm.com", "login")

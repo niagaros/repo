@@ -71,7 +71,11 @@ $routes = @(
     # Invite Auditors (#266) -- auditorkant
     @{ fn = "auditor-handler"; key = "GET /auditor/scope" },
     @{ fn = "auditor-handler"; key = "POST /auditor/evidence-requests" },
-    @{ fn = "auditor-handler"; key = "GET /auditor/evidence/{cloud_account_id}" }
+    @{ fn = "auditor-handler"; key = "GET /auditor/evidence/{cloud_account_id}" },
+
+    # Framework-specifieke audits (#266) -- de auditor kiest zijn frameworks
+    @{ fn = "auditor-handler"; key = "GET /auditor/frameworks" },
+    @{ fn = "auditor-handler"; key = "POST /auditor/frameworks" }
 )
 
 Stap "Routes ($($routes.Count) stuks)"

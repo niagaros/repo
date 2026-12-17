@@ -45,6 +45,21 @@ export async function acceptPendingInvite(token: string): Promise<void> {
 }
 
 /**
+ * Auditor mode for the framework pages (issue #266). The auditor portal writes which engagement is running and which
+ * frameworks the auditor chose; nav.js then locks everything else in the menu and auth-fetch.js asks the dashboard API
+ * for the page's own framework only. The API enforces the same rule, so this key is about the interface, not access.
+ */
+export const AUDITOR_MODE_KEY = "niagaros_auditor";
+
+export function setAuditorMode(info: { engagement: string; access_ends: string; frameworks: string[] }): void {
+  try { localStorage.setItem(AUDITOR_MODE_KEY, JSON.stringify(info)); } catch { /* storage blocked */ }
+}
+
+export function clearAuditorMode(): void {
+  try { localStorage.removeItem(AUDITOR_MODE_KEY); } catch { /* storage blocked */ }
+}
+
+/**
  * Stuurt een auditor naar zijn portaal en meldt of dat is gebeurd.
  *
  * /auditor/session is hier een schone scheidslijn: 200 betekent een lopend
@@ -66,7 +81,11 @@ export async function redirectAuditorToPortal(token: string): Promise<boolean> {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
-    if (!resp.ok) return false;
+    if (!resp.ok) {
+      // Not (or no longer) an auditor: the framework pages must not stay in auditor mode (issue #266).
+      clearAuditorMode();
+      return false;
+    }
   } catch {
     return false;
   }

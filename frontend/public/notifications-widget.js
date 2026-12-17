@@ -1,5 +1,7 @@
 (function () {
   "use strict";
+  // Issue #266: an external auditor only reads framework pages; the assistant and notifications are not theirs.
+  if (window.NiagarosNav && window.NiagarosNav.auditor) return;
 
   var API = "https://hzf92ft6j7.execute-api.eu-west-1.amazonaws.com/default/notifications";
 

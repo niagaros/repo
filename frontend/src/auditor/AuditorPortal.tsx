@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useRequireAuth } from "../settings/useRequireAuth";
+import { clearAuditorMode, setAuditorMode } from "../auth/postLoginRouting";
 
 // /auditor — the auditor's own view of issue #266 "Invite Auditors".
 //
@@ -44,6 +45,11 @@ interface AuditLogEntry {
   target_email: string | null;
   details: Record<string, unknown> | null;
 }
+
+// Issue #266, framework-specific audits: the auditor picks the frameworks they audit. Only those framework pages open
+// for them (read-only, for the accounts in scope); the rest of the platform stays locked, here and in the API.
+interface FrameworkItem { key: string; name: string; selected: boolean; }
+interface FrameworkGroup { group: string; items: FrameworkItem[]; }
 
 interface Evidence {
   account_name: string | null;
@@ -310,6 +316,13 @@ export default function AuditorPortal() {
   // evidence, not just when it was measured.
   const [retrievedAt, setRetrievedAt] = useState<Record<string, string>>({});
 
+  const [catalog, setCatalog] = useState<FrameworkGroup[]>([]);
+  const [chosen, setChosen] = useState<string[]>([]);       // saved on the server
+  const [draft, setDraft] = useState<string[]>([]);         // ticked, not saved yet
+  const [fwFilter, setFwFilter] = useState("");
+  const [fwSaving, setFwSaving] = useState(false);
+  const [fwMessage, setFwMessage] = useState("");
+
   const [requestAccountId, setRequestAccountId] = useState("");
   const [requesting, setRequesting] = useState(false);
   const [requestMessage, setRequestMessage] = useState("");
@@ -320,15 +333,67 @@ export default function AuditorPortal() {
   const load = async () => {
     try {
       const resp = await fetch(`${getApiBase()}/auditor/scope`, { headers: authHeader(), cache: "no-store" });
-      if (resp.status === 401) { setLoadState("no_engagement"); return; }
+      if (resp.status === 401) { clearAuditorMode(); setLoadState("no_engagement"); return; }
       if (!resp.ok) throw new Error(String(resp.status));
       const data = await resp.json();
       setEngagement(data.engagement);
       setScope(data.scope || []);
+      const saved: string[] = data.frameworks || [];
+      setChosen(saved);
+      setDraft(saved);
+      setAuditorMode({ engagement: data.engagement?.name || "", access_ends: data.engagement?.end_date || "", frameworks: saved });
       setLoadState("loaded");
+      loadCatalog();
     } catch {
       setLoadState("error");
     }
+  };
+
+  const loadCatalog = async () => {
+    try {
+      const resp = await fetch(`${getApiBase()}/auditor/frameworks`, { headers: authHeader(), cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      setCatalog(data.catalog || []);
+    } catch {
+      // The rest of the portal still works; the picker shows its own message.
+    }
+  };
+
+  const saveFrameworks = async () => {
+    setFwSaving(true);
+    setFwMessage("");
+    try {
+      // POST, not PUT: the API's CORS setting allows GET, POST, PATCH and DELETE.
+      const resp = await fetch(`${getApiBase()}/auditor/frameworks`, {
+        method: "POST",
+        headers: { ...authHeader(), "Content-Type": "application/json" },
+        body: JSON.stringify({ frameworks: draft }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) { setFwMessage(data.error || "Could not save your choice."); return; }
+      const saved: string[] = data.selected || [];
+      setChosen(saved);
+      setDraft(saved);
+      setCatalog(data.catalog || catalog);
+      setAuditorMode({ engagement: engagement?.name || "", access_ends: engagement?.end_date || "", frameworks: saved });
+      setFwMessage(saved.length ? "Saved. These frameworks are now open for you." : "Saved. No frameworks are open.");
+    } catch {
+      setFwMessage("Could not reach the server.");
+    } finally {
+      setFwSaving(false);
+    }
+  };
+
+  const toggleDraft = (key: string) =>
+    setDraft(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
+
+  const frameworkName = (key: string) =>
+    catalog.flatMap(g => g.items).find(i => i.key === key)?.name || key;
+
+  const openFramework = (key: string) => {
+    const acct = scope[0]?.id;
+    window.location.href = `/${key}.html${acct ? `?account_id=${encodeURIComponent(acct)}` : ""}`;
   };
 
   useEffect(() => {
@@ -440,6 +505,76 @@ export default function AuditorPortal() {
 
         {loadState === "loaded" && (
           <>
+            <div style={cardStyle} data-testid="auditor-frameworks">
+              <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 4 }}>
+                <div style={{ flex: 1, color: "#f1f5f9", fontWeight: 700, fontSize: 14 }}>Your frameworks</div>
+                <span style={{ color: "#64748b", fontSize: 12 }}>{chosen.length} open</span>
+              </div>
+              <div style={{ color: "#4e627a", fontSize: 12, marginBottom: 14, lineHeight: 1.5 }}>
+                Choose the frameworks you audit. Only these open for you, read-only, for the accounts in your scope.
+                The rest of the platform stays locked. Your choice and every page you open are recorded in the
+                organization's activity log.
+              </div>
+
+              {chosen.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                  {chosen.map(key => (
+                    <button
+                      key={key}
+                      onClick={() => openFramework(key)}
+                      disabled={scope.length === 0}
+                      title={scope.length === 0 ? "No cloud account in your scope yet" : `Open ${frameworkName(key)}`}
+                      style={{ background: "#1e1b4b", border: "1px solid #4338ca", color: "#e0e7ff", borderRadius: 8, padding: "7px 12px", fontSize: 12.5, fontWeight: 600, cursor: scope.length ? "pointer" : "default" }}
+                    >
+                      Open {frameworkName(key)} →
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {catalog.length === 0 ? (
+                <div style={{ color: "#4e627a", fontSize: 12.5 }}>The framework list could not be loaded. Reload the page to try again.</div>
+              ) : (
+                <>
+                  <input
+                    type="search" value={fwFilter} onChange={e => setFwFilter(e.target.value)}
+                    placeholder="Search frameworks" aria-label="Search frameworks"
+                    style={{ width: "100%", boxSizing: "border-box", background: "#0d1017", border: "1px solid #1e2433", borderRadius: 8, padding: "8px 12px", color: "#e2e8f0", fontSize: 13, marginBottom: 12 }}
+                  />
+                  {catalog.map(g => {
+                    const items = g.items.filter(i => i.name.toLowerCase().includes(fwFilter.trim().toLowerCase()));
+                    if (items.length === 0) return null;
+                    return (
+                      <fieldset key={g.group} style={{ border: "none", padding: 0, margin: "0 0 12px" }}>
+                        <legend style={{ color: "#6b7280", fontSize: 10, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 6 }}>
+                          {g.group}
+                        </legend>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 6 }}>
+                          {items.map(i => (
+                            <label key={i.key} style={{ display: "flex", alignItems: "center", gap: 8, color: "#cbd5e1", fontSize: 12.5, padding: "6px 8px", borderRadius: 6, background: draft.includes(i.key) ? "#172033" : "transparent", cursor: "pointer" }}>
+                              <input type="checkbox" checked={draft.includes(i.key)} onChange={() => toggleDraft(i.key)} />
+                              {i.name}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                    );
+                  })}
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 6 }}>
+                    <button
+                      onClick={saveFrameworks}
+                      disabled={fwSaving || [...draft].sort().join() === [...chosen].sort().join()}
+                      style={{ background: "#ef4444", color: "#fff", border: "none", borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 600, cursor: "pointer", opacity: fwSaving || [...draft].sort().join() === [...chosen].sort().join() ? 0.5 : 1 }}
+                    >
+                      {fwSaving ? "Saving…" : "Save frameworks"}
+                    </button>
+                    <span style={{ color: "#64748b", fontSize: 12 }}>{draft.length} selected</span>
+                    {fwMessage && <span role="status" style={{ color: "#9ca3af", fontSize: 12 }}>{fwMessage}</span>}
+                  </div>
+                </>
+              )}
+            </div>
+
             <div style={cardStyle}>
               <div style={{ color: "#f1f5f9", fontWeight: 700, fontSize: 14, marginBottom: 14 }}>
                 Cloud accounts in your scope ({scope.length})

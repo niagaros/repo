@@ -36,6 +36,8 @@ interface Engagement {
   // was ended early both stop granting access, but only the second is
   // somebody's decision.
   closed_at: string | null;
+  // Issue #266: the frameworks the auditor chose; only these framework pages open for them, read-only.
+  frameworks?: string[];
 }
 
 interface EvidenceRequest {
@@ -54,6 +56,28 @@ interface ActivityEntry {
 }
 
 const describeAction = (action: string) => action.replace(/_/g, " ");
+
+// Framework page keys -> names, for the admin's overview of what an auditor is auditing (issue #266).
+const FRAMEWORK_LABELS: Record<string, string> = {
+  iso27001: "ISO 27001", nist_csf: "NIST CSF 2.0", nist_800_53: "NIST 800-53", cis_controls: "CIS Controls v8.1",
+  cis_benchmark: "CIS AWS Benchmark", soc2: "SOC 2", csa_ccm: "CSA CCM", c5: "BSI C5", gdpr: "GDPR",
+  iso27701: "ISO 27701", iso27018: "ISO 27018", nist_privacy: "NIST Privacy Framework", sspa: "Microsoft SSPA",
+  iso42001: "ISO 42001", eu_ai_act: "EU AI Act", nist_ai_rmf: "NIST AI RMF", iso27017: "ISO 27017", aws_ftr: "AWS FTR",
+  mvsp: "MVSP", fedramp: "FedRAMP Moderate", nis2: "NIS2", dora: "DORA", tisax: "TISAX", hipaa: "HIPAA",
+  hitrust: "HITRUST CSF", pci_dss: "PCI DSS 4.0", cri_profile: "CRI Profile", nydfs: "NYDFS (23 NYCRR 500)",
+};
+const frameworkLabel = (key: string) => FRAMEWORK_LABELS[key] || key;
+
+// Activity details worth a word next to the action: which framework page was opened, which were chosen.
+function activityDetail(action: string, details: Record<string, unknown> | null | undefined): string {
+  if (!details) return "";
+  if (action === "framework_viewed" && typeof details.framework === "string") return frameworkLabel(details.framework);
+  if (action === "frameworks_selected" && Array.isArray(details.frameworks)) {
+    const list = (details.frameworks as unknown[]).filter((k): k is string => typeof k === "string");
+    return list.length ? list.map(frameworkLabel).join(", ") : "none";
+  }
+  return "";
+}
 
 // De database geeft een tijdstempel met een T en microseconden; daar heeft
 // niemand iets aan bij het naast elkaar leggen van een log en een bestand.
@@ -321,6 +345,11 @@ export default function Auditors() {
                 <div style={{ flex: 1 }}>
                   <div style={{ color: "#e2e8f0", fontSize: 13, fontWeight: 500 }}>{en.name}</div>
                   <div style={{ color: "#4e627a", fontSize: 11.5 }}>ends {en.end_date}</div>
+                  <div style={{ color: "#64748b", fontSize: 11.5, marginTop: 2 }} data-testid="engagement-frameworks">
+                    {(en.frameworks || []).length === 0
+                      ? "Auditor has not chosen frameworks yet: nothing is open to them."
+                      : `Auditing: ${(en.frameworks || []).map(frameworkLabel).join(", ")} (read-only)`}
+                  </div>
                 </div>
                 {en.active ? (
                   <>
@@ -390,6 +419,9 @@ export default function Auditors() {
                         <div key={i} style={{ fontSize: 12, color: "#4e627a", padding: "3px 0" }}>
                           <div>
                             <span style={{ color: "#e2e8f0" }}>{a.auditor_email}</span> {describeAction(a.action)}
+                            {activityDetail(a.action, a.details) && (
+                              <span style={{ color: "#9ca3af" }}>: {activityDetail(a.action, a.details)}</span>
+                            )}
                             {a.created_at && (
                               <span style={{ color: "#4e627a" }}> · {tidyMoment(a.created_at)}</span>
                             )}

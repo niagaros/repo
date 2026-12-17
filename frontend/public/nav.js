@@ -8,6 +8,9 @@
  * - Security-path items (Security Agents, Security Graph) are only shown to roles that may see attack paths. This is
  *   convenience only: the API enforces the same rule (tenant_auth.may_view_security_paths).
  * - Ids the dashboard already uses (ni-dash, ni-issues, nav-count, drop-items, ...) are kept so its code keeps working.
+ * - Auditor mode (issue #266): an external auditor sees the same menu, but only the frameworks they chose in the auditor
+ *   portal open; everything else is shown locked and cannot be clicked. A banner says the view is read-only. Again
+ *   convenience: the dashboard API returns an auditor nothing but the chosen frameworks for the accounts in scope.
  */
 (function () {
   'use strict';
@@ -80,6 +83,22 @@
     ] }
   ];
 
+  // ── Auditor mode ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // The auditor portal (/auditor) stores the engagement and the chosen frameworks under this key; the React app removes
+  // it for anyone who is not an auditor. Only the shape is trusted here, never the content: the API decides access.
+  var AUDITOR_KEY = 'niagaros_auditor';
+  function auditorInfo() {
+    try {
+      var a = JSON.parse(localStorage.getItem(AUDITOR_KEY) || 'null');
+      if (a && Array.isArray(a.frameworks)) return a;
+    } catch (e) { /* storage blocked or not JSON */ }
+    return null;
+  }
+  var AUDITOR = auditorInfo();
+  function auditorAllows(page) {
+    return !!AUDITOR && /^[a-z0-9_]+\.html$/.test(page) && AUDITOR.frameworks.indexOf(page.slice(0, -5)) >= 0;
+  }
+
   // Pages that belong to a menu item without being one (the Jira/Monday setup page is reached from Marketplace).
   var ALIASES = { 'integrations.html': 'marketplace.html' };
 
@@ -104,6 +123,15 @@
     '#sb .sb-nav .nl{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#4b5563;padding:12px 14px 4px;white-space:nowrap}',
     '#sb .sb-nav .nx-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}',
     '#sb .sb-nav [hidden]{display:none!important}',
+    '#sb .sb-nav .nx-lock{cursor:not-allowed;opacity:.42}',
+    '#sb .sb-nav .nx-lock:hover{background:transparent;color:#6b7280}',
+    '#sb .sb-nav .nx-lockico{margin-left:auto;font-size:10px;flex-shrink:0}',
+    '#sb .sb-nav .nx-portal{color:#f87171}',
+    '#nx-audit-bar{flex-shrink:0;z-index:900;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 16px;background:#1e1b4b;color:#e0e7ff;font:600 12px/1.4 Inter,system-ui,sans-serif;border-bottom:1px solid #312e81}',
+    '#nx-audit-bar b{color:#fff;letter-spacing:.06em}',
+    '#nx-audit-bar span{font-weight:500;color:#c7d2fe}',
+    '#nx-audit-bar a{margin-left:auto;color:#fff;background:#4338ca;border-radius:6px;padding:4px 10px;text-decoration:none}',
+    '#nx-audit-toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:9999;background:#111827;color:#fff;padding:9px 16px;border-radius:8px;font:500 12.5px Inter,system-ui,sans-serif;display:none}',
     '#sb.col .sb-nav .nx-sec,#sb.col .sb-nav .nx-chip,#sb.col .sb-nav .nl,#sb.col .sb-nav .drop-items{display:none!important}'
   ].join('\n');
 
@@ -154,7 +182,18 @@
     return a;
   }
 
+  // In auditor mode every item except the chosen framework pages is rendered locked: visible, but without a target.
+  function locked(item) {
+    return !!AUDITOR && (item.kind === 'view' || (item.kind === 'page' && !auditorAllows(item.page)));
+  }
+  function lockedHtml(item, cls) {
+    return '<div class="' + cls + ' nx-lock" aria-disabled="true" title="' + esc(item.t) + ' is not part of your audit"><span class="' +
+      (cls === 'di' ? 'di-dot' : 'ni') + '">' + (cls === 'di' ? '' : esc(item.ico)) + '</span><span class="' + (cls === 'di' ? 'nx-t' : 'nt') + '">' +
+      esc(item.t) + '</span><span class="nx-lockico" aria-hidden="true">🔒</span></div>';
+  }
+
   function renderTop(item) {
+    if (item.kind !== 'group' && locked(item)) return lockedHtml(item, 'ni-item');
     if (item.kind === 'group') {
       var open = isOpen(item), active = isActive(item);
       return '<div class="ni-item' + (active ? ' on' : '') + '" id="' + esc(item.id) + '" data-group="' + esc(item.items) + '" data-arrow="' + esc(item.arrow) +
@@ -176,6 +215,7 @@
         ' id="' + esc(item.id) + '-items">' +
         item.children.map(renderChild).join('') + '</div>';
     }
+    if (locked(item)) return lockedHtml(item, 'di');
     if (item.kind === 'soon') {
       return '<div class="di nx-soon" title="' + esc(item.t) + ' (coming soon)" aria-disabled="true"><span class="di-dot"></span><span class="nx-t">' +
         esc(item.t) + '</span><span class="nx-chip">Soon</span></div>';
@@ -278,6 +318,65 @@
       .catch(function () { /* never block a page on this */ });
   }
 
+  function auditorToast(msg) {
+    var t = document.getElementById('nx-audit-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'nx-audit-toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+    t.textContent = msg;
+    t.style.display = 'block';
+    clearTimeout(auditorToast.timer);
+    auditorToast.timer = setTimeout(function () { t.style.display = 'none'; }, 2600);
+  }
+
+  // Links and buttons elsewhere on a framework page (header shortcuts, "back to dashboard") would lead out of the audit.
+  // They are stopped before the page's own handler runs; links to another chosen framework still work.
+  function auditorGuard(e) {
+    var a = e.target.closest && e.target.closest('a[href],[onclick]');
+    if (!a || a.closest('#nx-audit-bar') || a.closest('#sb .sb-nav')) return;
+    var target = '';
+    if (a.hasAttribute('href')) {
+      try {
+        var u = new URL(a.getAttribute('href'), location.href);
+        if (u.origin !== location.origin || u.pathname === location.pathname) return;   // in-page anchors, other sites
+        target = u.pathname.split('/').pop();
+      } catch (err) { return; }
+    } else {
+      var m = /\b(dashTo|navTo|goTo|go)\(\s*['"]([^'"]*)['"]/.exec(a.getAttribute('onclick') || '');
+      if (!m) { if (!/location\.href|window\.open/.test(a.getAttribute('onclick') || '')) return; target = ''; }
+      else target = m[1] === 'dashTo' ? DASH : m[2];
+      if (/^[a-z0-9_]+$/.test(target)) target += '.html';
+    }
+    if (target && auditorAllows(target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    auditorToast('Locked: this is not part of your audit.');
+  }
+
+  function auditorMode(nav) {
+    if (!auditorAllows(currentPage())) { location.replace('/auditor'); return false; }
+    if (!document.getElementById('nx-audit-bar')) {
+      var bar = document.createElement('div');
+      bar.id = 'nx-audit-bar';
+      bar.setAttribute('role', 'note');
+      bar.innerHTML = '<b>AUDITOR VIEW</b><span>Read-only' + (AUDITOR.engagement ? ' · ' + esc(AUDITOR.engagement) : '') +
+        (AUDITOR.access_ends ? ' · access ends ' + esc(AUDITOR.access_ends) : '') + ' · ' + AUDITOR.frameworks.length +
+        ' framework' + (AUDITOR.frameworks.length === 1 ? '' : 's') + ' in scope · every page you open is logged</span>' +
+        '<a href="/auditor">Auditor portal</a>';
+      // Pages are a sidebar plus a .main column; the bar goes on top of that column so the layout stays intact. nav.js
+      // runs inside the sidebar, before .main is parsed, so the bar is placed once the document has been read.
+      var place = function () {
+        var host = document.querySelector('#sb ~ .main') || document.querySelector('.main');
+        if (host) host.insertBefore(bar, host.firstChild);
+        else document.body.insertBefore(bar, document.body.firstChild);
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', place); else place();
+    }
+    document.documentElement.classList.add('nx-auditor');
+    document.addEventListener('click', auditorGuard, true);
+    nav.insertAdjacentHTML('afterbegin', '<div class="ni-item nx-portal" data-page="/auditor" data-noacct="1" role="link" title="Back to the auditor portal">' +
+      '<span class="ni">←</span><span class="nt">Auditor portal</span></div>');
+    return true;
+  }
+
   function init() {
     var nav = document.querySelector('#sb .sb-nav') || document.querySelector('.sb-nav');
     if (!nav) return;
@@ -288,17 +387,19 @@
       document.head.appendChild(st);
     }
     nav.innerHTML = MENU.map(renderTop).join('');
+    if (AUDITOR && !auditorMode(nav)) return;
     nav.addEventListener('click', onClick);
     nav.addEventListener('keydown', function (e) {
       if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[role="link"],[role="button"]')) { e.preventDefault(); onClick(e); }
     });
     nav.querySelectorAll('[role="link"],[role="button"]').forEach(function (n) { n.tabIndex = 0; });
+    if (AUDITOR) return;   // auditors never see security paths, and their name is handled by the auditor portal
     applySecurityAccess();
     setInterval(applySecurityAccess, 1000);   // cheap: only calls the API when the selected account changed
     requireName();
   }
 
-  window.NiagarosNav = { menu: MENU, render: init, refreshAccess: applySecurityAccess, select: select };
+  window.NiagarosNav = { menu: MENU, render: init, refreshAccess: applySecurityAccess, select: select, auditor: AUDITOR };
   // nav.js is loaded right after <nav class="sb-nav"> (not deferred), so the menu - including ids the page's own
   // scripts use, such as nav-count - exists before those scripts run.
   if (document.querySelector('.sb-nav')) init(); else document.addEventListener('DOMContentLoaded', init);

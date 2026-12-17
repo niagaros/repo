@@ -836,6 +836,20 @@ class Database:
                 ORDER BY created_at DESC
             """, (organization_id,))
             rows = cur.fetchall()
+            # Issue #266: which frameworks each auditor chose, so the admin sees what is being audited.
+            frameworks: dict = {}
+            if rows:
+                try:
+                    cur.execute("""
+                        SELECT engagement_id, framework_key FROM engagement_frameworks
+                        WHERE engagement_id = ANY(%s::uuid[])
+                        ORDER BY framework_key
+                    """, ([str(r[0]) for r in rows],))
+                    for eid, key in cur.fetchall():
+                        frameworks.setdefault(str(eid), []).append(key)
+                except Exception:
+                    # Before migration 045 the table does not exist; the list still loads.
+                    self.conn.rollback()
         return [
             {
                 "id": str(r[0]), "name": r[1], "start_date": str(r[2]),
@@ -845,6 +859,7 @@ class Database:
                 # but only the second is somebody's decision — and that is the
                 # one an auditor may later ask about.
                 "closed_at": str(r[5]) if r[5] else None,
+                "frameworks": frameworks.get(str(r[0]), []),
             }
             for r in rows
         ]
@@ -1048,6 +1063,41 @@ class Database:
                 VALUES (%s, %s, %s, %s)
             """, (engagement_id, auditor_email, action, json.dumps(details or {})))
         self.conn.commit()
+
+    def list_engagement_frameworks(self, engagement_id: str) -> list:
+        """Issue #266: the frameworks an engagement's auditor chose to audit, sorted by key."""
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT framework_key FROM engagement_frameworks
+                WHERE engagement_id = %s
+                ORDER BY framework_key
+            """, (engagement_id,))
+            return [r[0] for r in cur.fetchall()]
+
+    def set_engagement_frameworks(self, engagement_id: str, framework_keys: list, selected_by: str) -> tuple:
+        """Replace an engagement's framework choice in one transaction and return (before, after). Keys must already
+        be validated by the caller against the known framework list; the table's CHECK only guards the format.
+
+        The engagement row is locked first, so two saves at the same moment run one after the other: without it both
+        DELETEs could finish before either INSERT and the result would be the union of two choices nobody made."""
+        keys = sorted(set(framework_keys))
+        try:
+            with self.conn.cursor() as cur:
+                cur.execute("SELECT id FROM audit_engagements WHERE id = %s FOR UPDATE", (engagement_id,))
+                cur.execute("SELECT framework_key FROM engagement_frameworks WHERE engagement_id = %s ORDER BY framework_key",
+                            (engagement_id,))
+                before = [r[0] for r in cur.fetchall()]
+                cur.execute("DELETE FROM engagement_frameworks WHERE engagement_id = %s", (engagement_id,))
+                for key in keys:
+                    cur.execute("""
+                        INSERT INTO engagement_frameworks (engagement_id, framework_key, selected_by)
+                        VALUES (%s, %s, %s)
+                    """, (engagement_id, key, selected_by))
+            self.conn.commit()
+        except Exception:
+            self.conn.rollback()
+            raise
+        return before, keys
 
     def get_engagement_activity(self, engagement_id: str, limit: int = 100) -> list:
         """Issue #266, acceptance criterion #5: "all logins, downloads,

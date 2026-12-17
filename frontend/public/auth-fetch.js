@@ -20,9 +20,31 @@
     }
   }
 
+  // Auditor mode (issue #266): the auditor portal stores the chosen frameworks under niagaros_auditor. A framework page
+  // then asks the dashboard API for its own framework only, by adding auditor_framework=<page key>. The API checks the
+  // engagement, the scope and the choice; this only says which page is asking.
+  function auditorFramework() {
+    try {
+      var a = JSON.parse(localStorage.getItem('niagaros_auditor') || 'null');
+      if (!a || !Array.isArray(a.frameworks)) return '';
+    } catch (e) { return ''; }
+    var m = /^([a-z0-9_]+)\.html$/.exec(location.pathname.split('/').pop() || '');
+    return m ? m[1] : '';
+  }
+
   window.fetch = function (input, init) {
     var url = (typeof input === 'string' || input instanceof URL) ? String(input) : (input && input.url) || '';
     var isApi = isApiUrl(url);
+    var auditorRequest = false;
+    if (isApi && typeof input === 'string' && /\/get-dashboard-data\/?$/.test(new URL(url, location.href).pathname)) {
+      var fw = auditorFramework();
+      if (fw) {
+        auditorRequest = true;
+        var au = new URL(url, location.href);
+        au.searchParams.set('auditor_framework', fw);
+        input = url = au.toString();
+      }
+    }
     if (isApi) {
       var token = null;
       try { token = localStorage.getItem('niagaros_token'); } catch (e) { /* storage blocked */ }
@@ -34,6 +56,12 @@
       }
     }
     return nativeFetch(input, init).then(function (res) {
+      // The audit no longer covers this page (framework removed, engagement ended, account out of scope). Never let
+      // the page draw an empty result as if it were a 0% score: back to the portal, which shows the current access.
+      if (auditorRequest && res.status === 403) {
+        location.href = '/auditor';
+        return new Promise(function () {});   // the page is leaving; its own code must not render anything
+      }
       if (isApi && res.status === 401) {
         try { localStorage.removeItem('niagaros_token'); } catch (e) { /* ignore */ }
         location.href = '/';

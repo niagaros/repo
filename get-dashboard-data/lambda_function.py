@@ -38,6 +38,229 @@ MAPPED_FRAMEWORK_NAMES = (
 )
 
 
+# Section 5 of the dashboard response: every finding of one cloud account, with the service a framework page
+# filters on. Split around the WHERE clause so the auditor view can add its framework filter (issue #266).
+FINDINGS_SELECT = """
+                    SELECT
+                        f.check_id,
+                        CASE
+                            -- Mapped-framework findings resolve to their own framework
+                            -- first (see the identical fix in the per-service query above).
+                            WHEN f.framework = 'ISO 27001:2022' THEN 'ISO27001'
+                            WHEN f.framework = 'NIST CSF v2.0'  THEN 'NIST'
+                            WHEN f.framework = 'GDPR'            THEN 'GDPR'
+                            WHEN f.framework = 'SOC2'            THEN 'SOC2'
+                            WHEN f.framework = 'PCI DSS v4.0'   THEN 'PCIDSS'
+                            WHEN f.framework = 'NIS2'            THEN 'NIS2'
+                            WHEN f.framework = 'HIPAA'           THEN 'HIPAA'
+                            WHEN f.framework = 'NIST 800-53 Rev 5' THEN 'NIST80053'
+                            WHEN f.framework = 'BSI-C5'          THEN 'BSIC5'
+                            WHEN f.framework = 'CSA CCM 4.0'     THEN 'CSACCM'
+                            WHEN f.framework = 'FedRAMP Moderate Rev 4' THEN 'FEDRAMP'
+                            WHEN f.framework = 'ISO 42001'       THEN 'ISO42001'
+                            WHEN f.framework = 'ISO 27017'       THEN 'ISO27017'
+                            WHEN f.framework = 'AWS FTR'         THEN 'AWSFTR'
+                            WHEN f.framework = 'MVSP'            THEN 'MVSP'
+                            WHEN f.framework = 'TISAX'           THEN 'TISAX'
+                            WHEN f.framework = 'HITRUST CSF'     THEN 'HITRUST'
+                            WHEN f.framework = 'DORA'            THEN 'DORA'
+                            WHEN f.framework = 'CRI Profile'     THEN 'CRIPROFILE'
+                            WHEN f.framework = 'EU AI Act'       THEN 'EUAIACT'
+                            WHEN f.framework = 'NIST AI RMF'     THEN 'NISTAIRMF'
+                            WHEN f.framework = 'ISO 27701'       THEN 'ISO27701'
+                            WHEN f.framework = 'ISO 27018'       THEN 'ISO27018'
+                            WHEN f.framework = 'Microsoft SSPA'  THEN 'SSPA'
+                            WHEN f.framework = 'CIS Controls v8.1' THEN 'CISCTRL'
+                            WHEN f.framework = '23 NYCRR 500 (NYDFS)' THEN 'NYDFS'
+                            WHEN f.framework = 'NIST Privacy Framework' THEN 'NISTPRIV'
+                            WHEN f.check_id LIKE 'CloudWatch%%' THEN 'CloudWatch'
+                            WHEN r.resource_type IN ('cloudwatch_trail','cloudwatch_account') THEN 'CloudWatch'
+                            WHEN f.check_id LIKE 'IAM%%'        THEN 'IAM'
+                            WHEN f.check_id LIKE 'S3%%'         THEN 'S3'
+                            WHEN f.check_id LIKE 'RDS%%'        THEN 'RDS'
+                            WHEN f.check_id LIKE 'DynamoDB%%'   THEN 'RDS'
+                            WHEN f.check_id LIKE 'KMS%%'        THEN 'KMS'
+                            WHEN f.check_id LIKE 'Cognito%%'    THEN 'Cognito'
+                            WHEN f.check_id LIKE 'github%%'     THEN 'GitHub'
+                            WHEN r.resource_type IN ('github_repository','github_organization') THEN 'GitHub'
+                            ELSE r.resource_type
+                        END AS service,
+                        UPPER(f.severity) AS severity,
+                        f.result,
+                        f.title,
+                        f.description,
+                        f.remediation,
+                        r.resource_name,
+                        r.resource_id,
+                        f.framework,
+                        f.details
+                    FROM findings f
+                    JOIN resources r ON f.resource_id = r.id
+                    WHERE r.cloud_account_id = %s
+"""
+FINDINGS_ORDER = """
+                    ORDER BY
+                        CASE UPPER(f.severity)
+                            WHEN 'CRITICAL' THEN 1
+                            WHEN 'HIGH'     THEN 2
+                            WHEN 'MEDIUM'   THEN 3
+                            WHEN 'LOW'      THEN 4
+                            ELSE 5
+                        END,
+                        f.check_id
+"""
+
+
+def _finding_row(row):
+    return {
+        "check_id":      row[0],
+        "service":       row[1],
+        "severity":      row[2],
+        "result":        row[3],
+        "title":         row[4] or row[0],
+        "description":   row[5] or "",
+        "remediation":   row[6] or "",
+        "resource_name": row[7] or "",
+        "resource_id":   row[8] or "",
+        "framework":     row[9] or "",
+        "details":       row[10] or "",
+    }
+
+
+# Issue #266, framework-specific audits. Framework page key -> the findings.framework values that page shows (upper
+# case, the same comparison each page makes in its own filter). Keys match AUDIT_FRAMEWORKS in api/auditor_handler.py
+# and FRAMEWORK_GROUPS in frontend/public/nav.js; tests/unit/test_auditor_frameworks.py keeps the three in step.
+# ISO 42001 has no mapped findings yet (its page lists the controls); it still opens, with an empty list.
+AUDITOR_FRAMEWORKS = {
+    "iso27001":     ("ISO 27001:2022",),
+    "nist_csf":     ("NIST CSF V2.0",),
+    "nist_800_53":  ("NIST 800-53 REV 5",),
+    "cis_controls": ("CIS CONTROLS V8.1",),
+    "cis_benchmark": ("CIS AWS FOUNDATIONS BENCHMARK V5.0.0", "AWS FOUNDATIONAL SECURITY BEST PRACTICES"),
+    "soc2":         ("SOC2",),
+    "csa_ccm":      ("CSA CCM 4.0",),
+    "c5":           ("BSI-C5",),
+    "gdpr":         ("GDPR",),
+    "iso27701":     ("ISO 27701",),
+    "iso27018":     ("ISO 27018",),
+    "nist_privacy": ("NIST PRIVACY FRAMEWORK",),
+    "sspa":         ("MICROSOFT SSPA",),
+    "iso42001":     ("ISO 42001",),
+    "eu_ai_act":    ("EU AI ACT",),
+    "nist_ai_rmf":  ("NIST AI RMF",),
+    "iso27017":     ("ISO 27017",),
+    "aws_ftr":      ("AWS FTR",),
+    "mvsp":         ("MVSP",),
+    "fedramp":      ("FEDRAMP MODERATE REV 4",),
+    "nis2":         ("NIS2",),
+    "dora":         ("DORA",),
+    "tisax":        ("TISAX",),
+    "hipaa":        ("HIPAA",),
+    "hitrust":      ("HITRUST CSF",),
+    "pci_dss":      ("PCI DSS V4.0",),
+    "cri_profile":  ("CRI PROFILE",),
+    "nydfs":        ("23 NYCRR 500 (NYDFS)",),
+}
+
+AUDITOR_DENIED = "This page is not part of your audit. Choose the frameworks you audit in the auditor portal."
+
+
+def _auditor_view(conn, email, account_id, framework_key):
+    """(status, body) for an external auditor opening one framework page, read-only.
+
+    Allowed only when, at this moment: the caller is on an engagement that has not ended or been closed, the account
+    is in that engagement's scope, and the auditor chose this framework. The answer holds the scope accounts, the
+    account's scan metadata and the findings of this one framework, nothing else (no other frameworks, no backup or
+    restore-test data, no heatmap). Every opened page is written to the engagement's activity log."""
+    if framework_key not in AUDITOR_FRAMEWORKS:
+        return 403, {"error": AUDITOR_DENIED, "code": "auditor_framework_unknown"}
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT ae.id, ae.name, ae.end_date
+                FROM engagement_auditors ea
+                JOIN audit_engagements ae ON ae.id = ea.engagement_id
+                WHERE lower(ea.email) = lower(%s)
+                  AND ae.end_date >= CURRENT_DATE
+                  AND ae.closed_at IS NULL
+                ORDER BY ae.end_date ASC
+                LIMIT 1
+            """, (email,))
+            eng = cur.fetchone()
+            if not eng:
+                return 403, {"error": "Access denied"}
+            engagement_id = str(eng[0])
+
+            cur.execute("""
+                SELECT ca.id, ca.account_name, ca.account_id, ca.last_scan_at, ca.status
+                FROM engagement_scope es
+                JOIN cloud_accounts ca ON ca.id = es.cloud_account_id
+                WHERE es.engagement_id = %s
+                ORDER BY ca.account_name
+            """, (engagement_id,))
+            scope = cur.fetchall()
+            scope_ids = [str(r[0]) for r in scope]
+            if not account_id and scope_ids:
+                account_id = scope_ids[0]
+            if not account_id or str(account_id) not in scope_ids:
+                return 403, {"error": "This cloud account is not in your audit scope.", "code": "auditor_scope"}
+
+            cur.execute("""
+                SELECT framework_key FROM engagement_frameworks
+                WHERE engagement_id = %s ORDER BY framework_key
+            """, (engagement_id,))
+            chosen = [r[0] for r in cur.fetchall()]
+            if framework_key not in chosen:
+                return 403, {"error": AUDITOR_DENIED, "code": "auditor_framework_not_selected"}
+
+            cur.execute(FINDINGS_SELECT + "                      AND UPPER(f.framework) = ANY(%s)\n" + FINDINGS_ORDER,
+                        (account_id, list(AUDITOR_FRAMEWORKS[framework_key])))
+            findings = [_finding_row(row) for row in cur.fetchall()]
+
+            cur.execute("""
+                INSERT INTO engagement_activity_log (engagement_id, auditor_email, action, details)
+                VALUES (%s, %s, 'framework_viewed', %s)
+            """, (engagement_id, email.lower(), json.dumps({"framework": framework_key, "cloud_account_id": account_id})))
+        conn.commit()
+    except Exception as e:
+        print(f"[get-dashboard-data] auditor view failed: {type(e).__name__}")
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return 503, {"error": "Could not load the audit view, please retry"}
+
+    row = next(r for r in scope if str(r[0]) == str(account_id))
+    last_scan_at = row[3]
+    if last_scan_at and last_scan_at.tzinfo is None:
+        last_scan_at = last_scan_at.replace(tzinfo=timezone.utc)
+    return 200, {
+        "accounts": [
+            {"id": str(r[0]), "name": r[1] or str(r[0])[:8], "aws_account_id": r[2] or "",
+             "last_scan_at": str(r[3]) if r[3] else None, "status": r[4] or "active"}
+            for r in scope
+        ],
+        "account_name": row[1] or str(row[0])[:8],
+        "aws_account_id": row[2] or "",
+        "last_scan_at": str(row[3]) if row[3] else "Unknown",
+        "is_stale": _is_stale(last_scan_at),
+        "stale_threshold_days": STALE_THRESHOLD_DAYS,
+        "status": row[4] or "active",
+        "total": None,
+        "services": [],
+        "by_severity": {},
+        "findings": findings,
+        "dr_test_results": [],
+        "auditor": {
+            "engagement": eng[1],
+            "access_ends": str(eng[2]),
+            "framework": framework_key,
+            "frameworks": chosen,
+            "read_only": True,
+        },
+    }
+
+
 def _is_stale(last_scan_at):
     if not last_scan_at:
         return None  # never scanned — not "stale", just unknown
@@ -183,6 +406,21 @@ def lambda_handler(event, context):
             except Exception as e:
                 data["_debug"]["accounts"] = str(e)
                 conn.rollback()
+
+            # ── Auditor view (issue #266) ────────────────────────────
+            # An external auditor is not a member of the audited organization, so the member checks above give them
+            # nothing. A framework page opened in auditor mode sends auditor_framework=<page key>; only then, and only
+            # when the caller has no member access to the requested account, the engagement decides what they see.
+            auditor_fw = (qs.get("auditor_framework") or "").strip().lower()
+            member_ids = {a["id"] for a in data["accounts"]}
+            if auditor_fw and ((account_id not in member_ids) if account_id else not member_ids):
+                status, body = _auditor_view(conn, authenticated_email, account_id, auditor_fw)
+                conn.close()
+                return {
+                    "statusCode": status,
+                    "headers": {**CORS, "Content-Type": "application/json", "Cache-Control": "no-store"},
+                    "body": json.dumps(body, default=str),
+                }
 
             # Fall back to first owned account if none specified
             if not account_id and data["accounts"]:
@@ -435,89 +673,8 @@ def lambda_handler(event, context):
 
             # ── 5. All findings ──────────────────────────────────────
             try:
-                cur.execute("""
-                    SELECT
-                        f.check_id,
-                        CASE
-                            -- Mapped-framework findings resolve to their own framework
-                            -- first (see the identical fix in the per-service query above).
-                            WHEN f.framework = 'ISO 27001:2022' THEN 'ISO27001'
-                            WHEN f.framework = 'NIST CSF v2.0'  THEN 'NIST'
-                            WHEN f.framework = 'GDPR'            THEN 'GDPR'
-                            WHEN f.framework = 'SOC2'            THEN 'SOC2'
-                            WHEN f.framework = 'PCI DSS v4.0'   THEN 'PCIDSS'
-                            WHEN f.framework = 'NIS2'            THEN 'NIS2'
-                            WHEN f.framework = 'HIPAA'           THEN 'HIPAA'
-                            WHEN f.framework = 'NIST 800-53 Rev 5' THEN 'NIST80053'
-                            WHEN f.framework = 'BSI-C5'          THEN 'BSIC5'
-                            WHEN f.framework = 'CSA CCM 4.0'     THEN 'CSACCM'
-                            WHEN f.framework = 'FedRAMP Moderate Rev 4' THEN 'FEDRAMP'
-                            WHEN f.framework = 'ISO 42001'       THEN 'ISO42001'
-                            WHEN f.framework = 'ISO 27017'       THEN 'ISO27017'
-                            WHEN f.framework = 'AWS FTR'         THEN 'AWSFTR'
-                            WHEN f.framework = 'MVSP'            THEN 'MVSP'
-                            WHEN f.framework = 'TISAX'           THEN 'TISAX'
-                            WHEN f.framework = 'HITRUST CSF'     THEN 'HITRUST'
-                            WHEN f.framework = 'DORA'            THEN 'DORA'
-                            WHEN f.framework = 'CRI Profile'     THEN 'CRIPROFILE'
-                            WHEN f.framework = 'EU AI Act'       THEN 'EUAIACT'
-                            WHEN f.framework = 'NIST AI RMF'     THEN 'NISTAIRMF'
-                            WHEN f.framework = 'ISO 27701'       THEN 'ISO27701'
-                            WHEN f.framework = 'ISO 27018'       THEN 'ISO27018'
-                            WHEN f.framework = 'Microsoft SSPA'  THEN 'SSPA'
-                            WHEN f.framework = 'CIS Controls v8.1' THEN 'CISCTRL'
-                            WHEN f.framework = '23 NYCRR 500 (NYDFS)' THEN 'NYDFS'
-                            WHEN f.framework = 'NIST Privacy Framework' THEN 'NISTPRIV'
-                            WHEN f.check_id LIKE 'CloudWatch%%' THEN 'CloudWatch'
-                            WHEN r.resource_type IN ('cloudwatch_trail','cloudwatch_account') THEN 'CloudWatch'
-                            WHEN f.check_id LIKE 'IAM%%'        THEN 'IAM'
-                            WHEN f.check_id LIKE 'S3%%'         THEN 'S3'
-                            WHEN f.check_id LIKE 'RDS%%'        THEN 'RDS'
-                            WHEN f.check_id LIKE 'DynamoDB%%'   THEN 'RDS'
-                            WHEN f.check_id LIKE 'KMS%%'        THEN 'KMS'
-                            WHEN f.check_id LIKE 'Cognito%%'    THEN 'Cognito'
-                            WHEN f.check_id LIKE 'github%%'     THEN 'GitHub'
-                            WHEN r.resource_type IN ('github_repository','github_organization') THEN 'GitHub'
-                            ELSE r.resource_type
-                        END AS service,
-                        UPPER(f.severity) AS severity,
-                        f.result,
-                        f.title,
-                        f.description,
-                        f.remediation,
-                        r.resource_name,
-                        r.resource_id,
-                        f.framework,
-                        f.details
-                    FROM findings f
-                    JOIN resources r ON f.resource_id = r.id
-                    WHERE r.cloud_account_id = %s
-                    ORDER BY
-                        CASE UPPER(f.severity)
-                            WHEN 'CRITICAL' THEN 1
-                            WHEN 'HIGH'     THEN 2
-                            WHEN 'MEDIUM'   THEN 3
-                            WHEN 'LOW'      THEN 4
-                            ELSE 5
-                        END,
-                        f.check_id
-                """, (account_id,))
-                data["findings"] = [
-                    {
-                        "check_id":      row[0],
-                        "service":       row[1],
-                        "severity":      row[2],
-                        "result":        row[3],
-                        "title":         row[4] or row[0],
-                        "description":   row[5] or "",
-                        "remediation":   row[6] or "",
-                        "resource_name": row[7] or "",
-                        "resource_id":   row[8] or "",
-                        "framework":     row[9] or "",
-                        "details":       row[10] or "",
-                    }
-                    for row in cur.fetchall()
-                ]
+                cur.execute(FINDINGS_SELECT + FINDINGS_ORDER, (account_id,))
+                data["findings"] = [_finding_row(row) for row in cur.fetchall()]
             except Exception as e:
                 data["_debug"]["findings"] = str(e)
                 conn.rollback()

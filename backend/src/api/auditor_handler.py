@@ -65,6 +65,41 @@ def _evidence_digest(payload: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Issue #266, framework-specific audits: the frameworks an auditor can choose. The keys are the framework page names
+# in frontend/public (iso27001.html, ...) and match FRAMEWORK_GROUPS in nav.js and AUDITOR_FRAMEWORKS in
+# get-dashboard-data (a unit test keeps the three in step). Grouped the same way as the menu.
+AUDIT_FRAMEWORKS = [
+    {"group": "Security standards", "items": [
+        ("iso27001", "ISO 27001"), ("nist_csf", "NIST CSF 2.0"), ("nist_800_53", "NIST 800-53"),
+        ("cis_controls", "CIS Controls v8.1"), ("cis_benchmark", "CIS AWS Benchmark"), ("soc2", "SOC 2"),
+        ("csa_ccm", "CSA CCM"), ("c5", "BSI C5"),
+    ]},
+    {"group": "Privacy", "items": [
+        ("gdpr", "GDPR"), ("iso27701", "ISO 27701"), ("iso27018", "ISO 27018"),
+        ("nist_privacy", "NIST Privacy Framework"), ("sspa", "Microsoft SSPA"),
+    ]},
+    {"group": "AI", "items": [
+        ("iso42001", "ISO 42001"), ("eu_ai_act", "EU AI Act"), ("nist_ai_rmf", "NIST AI RMF"),
+    ]},
+    {"group": "Cloud & SaaS", "items": [
+        ("iso27017", "ISO 27017"), ("aws_ftr", "AWS FTR"), ("mvsp", "MVSP"), ("fedramp", "FedRAMP Moderate"),
+    ]},
+    {"group": "Sector & region", "items": [
+        ("nis2", "NIS2"), ("dora", "DORA"), ("tisax", "TISAX"), ("hipaa", "HIPAA"), ("hitrust", "HITRUST CSF"),
+        ("pci_dss", "PCI DSS 4.0"), ("cri_profile", "CRI Profile"), ("nydfs", "NYDFS (23 NYCRR 500)"),
+    ]},
+]
+AUDIT_FRAMEWORK_KEYS = {key for g in AUDIT_FRAMEWORKS for key, _ in g["items"]}
+
+
+def _framework_catalog(selected: list) -> list:
+    chosen = set(selected)
+    return [
+        {"group": g["group"], "items": [{"key": k, "name": n, "selected": k in chosen} for k, n in g["items"]]}
+        for g in AUDIT_FRAMEWORKS
+    ]
+
+
 def _get_auditor(event: dict, db: Database) -> dict | None:
     """
     Issue #266, acceptance criterion #3's actual mechanism: an auditor's
@@ -249,8 +284,50 @@ def handle_auditor_view_scope(event: dict, db: Database) -> dict:
 
     engagement_id = auditor["engagement"]["id"]
     scope = db.list_engagement_scope(engagement_id)
+    frameworks = db.list_engagement_frameworks(engagement_id)
     db.log_engagement_activity(engagement_id, auditor["email"], "login")
-    return _response(200, {"engagement": auditor["engagement"], "scope": scope})
+    return _response(200, {"engagement": auditor["engagement"], "scope": scope, "frameworks": frameworks})
+
+
+def handle_auditor_frameworks(event: dict, db: Database) -> dict:
+    """Issue #266, framework-specific audits: the frameworks the auditor can choose, with their current choice.
+    Reading the catalogue is not recorded; it only lists framework names, nothing about the organization."""
+    auditor = _get_auditor(event, db)
+    if not auditor:
+        return _response(401, {"error": "unauthorized"})
+    selected = db.list_engagement_frameworks(auditor["engagement"]["id"])
+    return _response(200, {"selected": selected, "catalog": _framework_catalog(selected)})
+
+
+def handle_select_frameworks(event: dict, db: Database) -> dict:
+    """Issue #266: the auditor picks the frameworks they audit. Only those framework pages open for them, read-only,
+    and only for the cloud accounts in the engagement's scope (enforced by the dashboard API). The change is written
+    to the engagement's activity log, so the organization sees what the auditor chose and when."""
+    auditor = _get_auditor(event, db)
+    if not auditor:
+        return _response(401, {"error": "unauthorized"})
+    try:
+        body = json.loads(event.get("body") or "{}")
+    except json.JSONDecodeError:
+        return _response(400, {"error": "invalid JSON body"})
+    keys = body.get("frameworks")
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+        return _response(400, {"error": "frameworks must be a list of framework keys"})
+    keys = [k.strip().lower() for k in keys]
+    unknown = sorted({k for k in keys if k not in AUDIT_FRAMEWORK_KEYS})
+    if unknown:
+        return _response(400, {"error": "unknown framework: " + ", ".join(unknown[:5])})
+
+    engagement_id = auditor["engagement"]["id"]
+    before, selected = db.set_engagement_frameworks(engagement_id, keys, auditor["email"])
+    if selected != before:
+        db.log_engagement_activity(
+            engagement_id, auditor["email"], "frameworks_selected",
+            details={"frameworks": selected,
+                     "added": sorted(set(selected) - set(before)),
+                     "removed": sorted(set(before) - set(selected))},
+        )
+    return _response(200, {"selected": selected, "catalog": _framework_catalog(selected)})
 
 
 def handle_auditor_view_audit_log(event: dict, db: Database) -> dict:
@@ -442,6 +519,9 @@ def lambda_handler(event, context):
         GET    /auditors/engagements/{engagement_id}/activity  -> handle_view_engagement_activity
         GET    /auditor/session                                -> handle_auditor_session
         GET    /auditor/scope                                  -> handle_auditor_view_scope
+        GET    /auditor/frameworks                             -> handle_auditor_frameworks
+        POST   /auditor/frameworks                             -> handle_select_frameworks (PUT also accepted;
+                                                                  the API CORS setting allows POST, not PUT)
         GET    /auditor/audit-log                              -> handle_auditor_view_audit_log
         POST   /auditor/evidence-requests                      -> handle_request_evidence
         GET    /auditor/evidence/{cloud_account_id}            -> handle_download_evidence
@@ -462,6 +542,10 @@ def lambda_handler(event, context):
             return handle_auditor_session(event, db)
         if method == "GET" and path.rstrip("/") == "/auditor/scope":
             return handle_auditor_view_scope(event, db)
+        if method == "GET" and path.rstrip("/") == "/auditor/frameworks":
+            return handle_auditor_frameworks(event, db)
+        if method in ("PUT", "POST") and path.rstrip("/") == "/auditor/frameworks":
+            return handle_select_frameworks(event, db)
         if method == "GET" and path.rstrip("/") == "/auditor/audit-log":
             return handle_auditor_view_audit_log(event, db)
         if method == "POST" and path.rstrip("/") == "/auditor/evidence-requests":
