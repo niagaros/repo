@@ -53,8 +53,11 @@ trust.domits.com/  ──▶ Amplify custom rule (that host only; /, /llms.txt, 
 Rollout, each step only after the previous one checks out:
 
 1. Deploy `trust-center-ssr` as a new Lambda next to `trust-center-handler`, with the same package, role and
-   environment, handler `collectors.aws.scanner.trust_center_ssr.handler`, and a function URL. Set reserved
-   concurrency (for example 5), so a crawler burst cannot open many database connections. Nothing existing changes.
+   environment, handler `collectors.aws.scanner.trust_center_ssr.handler`, and a function URL. Nothing existing changes.
+   Reserved concurrency is not possible: the account allows 10 concurrent executions in total (checked 18 December)
+   and AWS keeps 10 unreserved. The Lambda therefore keeps each domain's content in memory for 5 minutes, so repeat
+   requests do not hold executions open on the database. Raising the account quota (Service Quotas, Lambda
+   concurrent executions) would remove this shared limit for the whole backend.
 2. Test the function URL directly: `curl "<function-url>/trust.domits.com/"`, also with `-A GPTBot`, and the three files.
 3. Save the current Amplify rules (`aws amplify get-app --app-id d3joqokkaynfaq --query app.customRules`).
 4. Add the host rule on the unused `develop` branch host first, above the existing SPA rule, and check that
