@@ -17,6 +17,13 @@ from collectors.aws.scanner import trust_center_ssr as S  # noqa: E402
 pytestmark = [pytest.mark.flow("E2E-TRUST-001"), pytest.mark.severity("P2")]
 
 DOMAIN = "trust.example.com"
+
+
+@pytest.fixture(autouse=True)
+def empty_cache():
+    S._CACHE.clear()
+    yield
+    S._CACHE.clear()
 ACC = "11111111-1111-1111-1111-111111111111"
 
 
@@ -256,3 +263,45 @@ def test_load_summary_returns_none_for_an_unverified_domain():
 def test_load_summary_returns_none_when_the_page_is_not_public():
     conn = conn_for(Cur((ACC, False, "Example", None, None, None, None, None)))
     assert S.load_summary(DOMAIN, connect=lambda: conn) is None
+
+
+# ── in-memory cache: the account allows only 10 concurrent Lambdas in total ──
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(S, "_now", lambda: now[0])
+    S._CACHE.clear()
+    yield now
+    S._CACHE.clear()
+
+
+def test_a_repeat_request_within_five_minutes_does_not_touch_the_database(clock):
+    load = MagicMock(return_value=summary())
+    S.handler(event(), None, load=load)
+    clock[0] += 299
+    S.handler(event("/llms.txt"), None, load=load)
+    assert load.call_count == 1
+    clock[0] += 2
+    S.handler(event(), None, load=load)
+    assert load.call_count == 2
+
+
+def test_an_unknown_domain_is_remembered_too(clock):
+    load = MagicMock(return_value=None)
+    assert S.handler(event(), None, load=load)["statusCode"] == 404
+    assert S.handler(event(), None, load=load)["statusCode"] == 404
+    assert load.call_count == 1
+
+
+def test_a_failure_is_not_remembered(clock):
+    load = MagicMock(side_effect=[RuntimeError("db down"), summary()])
+    assert S.handler(event(), None, load=load)["statusCode"] == 503
+    assert S.handler(event(), None, load=load)["statusCode"] == 200
+
+
+def test_the_cache_cannot_grow_without_bound(clock):
+    load = MagicMock(return_value=None)
+    for i in range(S.CACHE_MAX_ENTRIES + 50):
+        S.handler(event(domain=f"trust{i}.example.com"), None, load=load)
+    assert len(S._CACHE) <= S.CACHE_MAX_ENTRIES

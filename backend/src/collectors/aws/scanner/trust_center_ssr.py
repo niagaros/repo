@@ -35,6 +35,7 @@ import base64
 import hashlib
 import html
 import logging
+import time
 from xml.sax.saxutils import escape as xml_escape
 
 from collectors.aws.scanner import trust_center_handler as T
@@ -46,6 +47,12 @@ INTERACTIVE_PATH = "/trust_center_public.html"
 REDIRECT_SCRIPT = "location.replace('/trust_center_public.html'+location.search)"
 _SCRIPT_HASH = base64.b64encode(hashlib.sha256(REDIRECT_SCRIPT.encode()).digest()).decode()
 CACHE_SECONDS = 300
+# The AWS account allows only 10 concurrent Lambda executions in total, shared with the whole backend. A warm
+# instance answers repeat requests from memory, so a crawler burst does not hold executions open on the database.
+CACHE_MAX_ENTRIES = 256
+_CACHE = {}
+_MISSING = object()
+_now = time.monotonic
 
 PAGE_CSP = ("default-src 'none'; "
             f"script-src 'sha256-{_SCRIPT_HASH}'; "
@@ -264,6 +271,18 @@ def _error_page(message):
             f"<body><p>{_e(message)}</p></body></html>\n")
 
 
+def _cached(domain, load):
+    """load(domain), remembered for CACHE_SECONDS. Unknown domains are remembered too; failures never are."""
+    hit = _CACHE.get(domain, _MISSING)
+    if hit is not _MISSING and hit[0] > _now():
+        return hit[1]
+    summary = load(domain)
+    if len(_CACHE) >= CACHE_MAX_ENTRIES:
+        _CACHE.clear()
+    _CACHE[domain] = (_now() + CACHE_SECONDS, summary)
+    return summary
+
+
 def _parse_path(raw_path):
     """'/trust.customer.com/llms.txt' -> ('llms', 'trust.customer.com'); anything else -> (None, None)."""
     segments = raw_path.lstrip("/").split("/", 1)
@@ -286,7 +305,7 @@ def handler(event, context, load=load_summary):
         return _response(404, not_found, html_type, method, no_store)
 
     try:
-        summary = load(domain)
+        summary = _cached(domain, load)
     except Exception:
         logger.exception("trust center ssr: loading %s failed", domain)
         return _response(503, _error_page("The Trust Center is temporarily unavailable. Please try again in a minute."),
