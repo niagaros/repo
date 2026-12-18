@@ -50,6 +50,9 @@ trust.domits.com/  ──▶ Amplify custom rule (that host only; /, /llms.txt, 
 - The domain is the first path segment, fixed by the rule's target. It is never read from the query string, so
   `trust.domits.com/?domain=other.com` cannot show another company's page under the Domits address.
 
+Deployed 18 December 2026: Lambda `trust-center-ssr` (eu-west-1, package of `trust-center-handler` plus this file),
+function URL `https://m44upx5a4kw22uw45wr5iralou0otefs.lambda-url.eu-west-1.on.aws/` (public, read-only).
+
 Rollout, each step only after the previous one checks out:
 
 1. Deploy `trust-center-ssr` as a new Lambda next to `trust-center-handler`, with the same package, role and
