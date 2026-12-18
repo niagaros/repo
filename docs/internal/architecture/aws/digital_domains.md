@@ -26,6 +26,45 @@ Added 2026-10-26. This covers the part of #272 assigned to this branch: `app.nia
   company's page under the Domits address.
 - Approval emails keep using the Niagaros host for download links, because a verified domain may not have HTTPS yet.
 
+### Server-rendered page for AI crawlers
+
+`trust_center_public.html` fills itself with JavaScript. AI crawlers (GPTBot, ClaudeBot, PerplexityBot) do not run
+JavaScript, so they see an empty page on a customer's Trust Center domain. `trust_center_ssr.py` answers that domain
+with the same public content as plain HTML, plus `llms.txt`, `sitemap.xml` and `robots.txt`.
+
+```
+trust.domits.com/  ──▶ Amplify custom rule (that host only; /, /llms.txt, /sitemap.xml, /robots.txt)
+                          │ 200 rewrite
+                          ▼
+                   Lambda trust-center-ssr (function URL) /trust.domits.com/<path>
+                          │ read-only transaction, verified + public domains only
+                          ▼
+                   HTML ──▶ a crawler reads the content
+                     └── inline script ──▶ a browser goes on to /trust_center_public.html, as before
+```
+
+- Read-only: no page-view count, no audit row and no presigned download link in a cached page.
+- The generic security-posture text is left out, because it is Niagaros documentation and not the customer's own.
+- The CSP allows only the one redirect script, by hash. Responses are cached for 5 minutes; errors are `no-store`.
+- Every other path (logo, scripts, `trust_center_public.html`, download links) is still served by Amplify.
+- The domain is the first path segment, fixed by the rule's target. It is never read from the query string, so
+  `trust.domits.com/?domain=other.com` cannot show another company's page under the Domits address.
+
+Rollout, each step only after the previous one checks out:
+
+1. Deploy `trust-center-ssr` as a new Lambda next to `trust-center-handler`, with the same package, role and
+   environment, handler `collectors.aws.scanner.trust_center_ssr.handler`, and a function URL. Set reserved
+   concurrency (for example 5), so a crawler burst cannot open many database connections. Nothing existing changes.
+2. Test the function URL directly: `curl "<function-url>/trust.domits.com/"`, also with `-A GPTBot`, and the three files.
+3. Save the current Amplify rules (`aws amplify get-app --app-id d3joqokkaynfaq --query app.customRules`).
+4. Add the host rule on the unused `develop` branch host first, above the existing SPA rule, and check that
+   `app.niagaros.com` and `trust.domits.com` still behave as before.
+5. Only then add the rules for the customer domain. Rollback: put the saved rules back with `aws amplify update-app`.
+
+Note: in Amplify, `trust.niagaros.com` and `trust.domits.com` currently serve the `sofyan-dev` branch and
+`app.niagaros.com` serves `main` (checked 18 December). The server-rendered page does not depend on the branch,
+because it lives in a Lambda and an app-level rule.
+
 ### Security headers
 
 `customHttp.yml` (repo root, Amplify monorepo format) sets HSTS, X-Frame-Options DENY, nosniff, Referrer-Policy,
