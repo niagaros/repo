@@ -67,6 +67,19 @@ Rollout, each step only after the previous one checks out:
    `app.niagaros.com` and `trust.domits.com` still behave as before.
 5. Only then add the rules for the customer domain. Rollback: put the saved rules back with `aws amplify update-app`.
 
+Tested 18 December 2026 on this app (classic custom rules), then rolled back to the saved rules:
+
+- A path rule with an external target works as a reverse proxy (`/probe` -> function URL, status 200).
+- A rule whose source names a host (`https://develop.d3joqokkaynfaq.amplifyapp.com/...`) is ignored; the request
+  falls through to the SPA rule. Custom rules cannot be limited to one domain, so steps 4 and 5 above are not
+  possible on this app: a rule for `/` or `/llms.txt` would also apply to `app.niagaros.com`.
+- Amplify serves pages with `s-maxage=31536000`, and the CDN ignores the query string. A rule change does not
+  reach an already cached path until the next deployment of that branch.
+
+Routes that remain, both of which move `trust.domits.com` off this app's CloudFront and so change Domits DNS:
+a CloudFront distribution in front of the function URL and Amplify, or a second small Amplify app for customer
+domains whose path rules proxy to the function URL and to the trust branch. Either needs a planned switch.
+
 Note: in Amplify, `trust.niagaros.com` and `trust.domits.com` currently serve the `sofyan-dev` branch and
 `app.niagaros.com` serves `main` (checked 18 December). The server-rendered page does not depend on the branch,
 because it lives in a Lambda and an app-level rule.
